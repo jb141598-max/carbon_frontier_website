@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import handler, { boardRequest } from "../netlify/functions/team-board.mjs";
+import { PRIMARY_EMAIL } from "../netlify/functions/_shared/account-email.mjs";
 import { usernameOf, resolveIdentity } from "../netlify/functions/_shared/profiles.mjs";
 import { maskIdentities } from "../netlify/functions/_shared/private-identities.mjs";
 
@@ -316,7 +317,8 @@ function staffClient(actorRole) {
     }
     return query(sql, args);
   };
-  return { roles, writes, run: body => boardRequest(client, account, false, body) };
+  const actor = actorRole === "owner" ? { email: PRIMARY_EMAIL } : account;
+  return { roles, writes, run: body => boardRequest(client, actor, false, body) };
 }
 
 test("renamed Owner stays protected and only the owner can edit its appearance", async () => {

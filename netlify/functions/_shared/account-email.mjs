@@ -1,5 +1,5 @@
-// Only these two verified sign-in addresses share a profile. Don't fold other
-// addresses by local part or apply aliases to verification codes or mail delivery.
+// Only these two verified sign-in addresses share a profile. Registration verifies
+// the address entered. Password recovery uses the primary account's inbox.
 export const PRIMARY_EMAIL = "jb141598@gmail.com";
 export const SCHOOL_EMAIL = "jb14296@bullischarterschool.com";
 

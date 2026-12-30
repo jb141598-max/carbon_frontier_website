@@ -1,4 +1,4 @@
-import { accountEmail, PRIMARY_EMAIL, SCHOOL_EMAIL } from "./_shared/account-email.mjs";
+import { accountEmail } from "./_shared/account-email.mjs";
 import { usernameOf, usernameError, nameTaken } from "./_shared/profiles.mjs";
 import { getDatabase } from "@netlify/database";
 import {
@@ -260,8 +260,8 @@ async function startRegistration(client, body) {
   const existing = await client.query(
     `SELECT email, email_verified_at
      FROM wiki_accounts
-     WHERE email IN ($1, $2) AND email_verified_at IS NOT NULL`,
-    [email, accountEmail(email)]
+     WHERE email = $1 AND email_verified_at IS NOT NULL`,
+    [accountEmail(email)]
   );
   if (existing.rows[0]?.email_verified_at) {
     return { status: 409, error: "An account with this email already exists. Sign in instead." };
@@ -325,7 +325,7 @@ async function verifyCodeRow(client, email, purpose, code) {
 }
 
 function createLoginResult(email) {
-  const token = createWikiSessionToken({ email }, SESSION_LIFETIME_SECONDS);
+  const token = createWikiSessionToken({ email: accountEmail(email) }, SESSION_LIFETIME_SECONDS);
   return {
     status: 200,
     data: {
@@ -366,13 +366,18 @@ async function finishRegistration(client, body) {
       await client.query("ROLLBACK");
       return { status: 400, error: "Request a new verification code." };
     }
-    await client.query(
+    const registration = await client.query(
       `INSERT INTO wiki_accounts (email, password_hash, email_verified_at)
        VALUES ($1,$2,NOW())
        ON CONFLICT (email) DO UPDATE SET password_hash=EXCLUDED.password_hash,
-         email_verified_at=NOW(), updated_at=NOW() WHERE wiki_accounts.email_verified_at IS NULL`,
-      [email, row.pending_password_hash]
+         email_verified_at=NOW(), updated_at=NOW() WHERE wiki_accounts.email_verified_at IS NULL
+       RETURNING email`,
+      [accountEmail(email), row.pending_password_hash]
     );
+    if (!registration.rows.length) {
+      await client.query("ROLLBACK");
+      return { status: 409, error: "This account already exists. Sign in instead." };
+    }
     const result = await client.query(
       `INSERT INTO cf_profiles (email, username, hide_email) VALUES ($1,$2,$3)
        ON CONFLICT (email) DO UPDATE SET username=EXCLUDED.username, hide_email=EXCLUDED.hide_email
@@ -394,28 +399,23 @@ async function finishRegistration(client, body) {
 }
 
 async function login(client, body) {
-  const signInEmail = normalizeEmail(body?.email);
+  const email = accountEmail(body?.email);
   const password = String(body?.password || "");
-  if (!isValidEmail(signInEmail) || !password) {
+  if (!isValidEmail(email) || !password) {
     return { status: 401, error: "Email or password is incorrect." };
   }
 
-  // Prefer the credential registered to the entered address. If only one of
-  // the linked addresses has a password, use that same login and lockout counter.
-  const alternate = signInEmail === PRIMARY_EMAIL ? SCHOOL_EMAIL : accountEmail(signInEmail);
   const result = await client.query(
     `SELECT email, password_hash, email_verified_at, failed_login_attempts, locked_until
      FROM wiki_accounts
-     WHERE email IN ($1, $2) AND email_verified_at IS NOT NULL
-     ORDER BY (email = $1) DESC LIMIT 1`,
-    [signInEmail, alternate]
+     WHERE email = $1 AND email_verified_at IS NOT NULL`,
+    [email]
   );
   const account = result.rows[0];
   if (!account?.email_verified_at) {
     return { status: 401, error: "Email or password is incorrect." };
   }
 
-  const email = account.email;
   const lockedUntil = account.locked_until ? new Date(account.locked_until).getTime() : 0;
   if (lockedUntil > Date.now()) {
     return { status: 429, error: "Too many sign-in attempts. Try again in about 15 minutes." };
@@ -465,10 +465,10 @@ async function startReset(client, body) {
 
   const result = await client.query(
     `SELECT email FROM wiki_accounts WHERE email = $1 AND email_verified_at IS NOT NULL`,
-    [email]
+    [accountEmail(email)]
   );
   if (result.rows[0]) {
-    const issued = await issueCode(client, { email, purpose: "reset" });
+    const issued = await issueCode(client, { email: accountEmail(email), purpose: "reset" });
     if (!issued.ok) return issued;
   }
 
@@ -478,13 +478,13 @@ async function startReset(client, body) {
       ok: true,
       step: "verify",
       email,
-      message: "If a verified account exists for that email, a reset code has been sent.",
+      message: "If a verified account exists, a code has been sent to its primary email.",
     },
   };
 }
 
 async function finishReset(client, body) {
-  const email = normalizeEmail(body?.email);
+  const email = accountEmail(body?.email);
   const code = String(body?.code || "").trim();
   const newPassword = String(body?.newPassword || "");
   if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {

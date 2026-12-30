@@ -14,13 +14,28 @@ test("only the exact school address is an alias, including when entered as a sta
   for (const other of ["jb14296@gmail.com", "other@bullischarterschool.com", SCHOOL_EMAIL + ".example"]) {
     assert.equal(accountEmail(other), other);
   }
-  const state = await loadAccessState({ query: async sql => ({
-    rows: sql.includes("FROM wiki_members") ? [PRIMARY_EMAIL, SCHOOL_EMAIL].map(email => ({email,role:"owner"})) : [],
-  }) });
-  assert.equal(state.members.filter(m => [PRIMARY_EMAIL, SCHOOL_EMAIL].includes(m.email)).length, 1);
-  const viewer = createViewer(state, {email:SCHOOL_EMAIL});
-  assert.equal(viewer.email, PRIMARY_EMAIL);
-  assert.equal(viewer.role, "owner");
+});
+
+test("only the primary owner remains after loading legacy grants and configuration", async () => {
+  const previous = process.env.WIKI_OWNER_EMAILS;
+  process.env.WIKI_OWNER_EMAILS = "jb14296@gmail.com";
+  try {
+    const state = await loadAccessState({ query: async sql => ({
+      rows: sql.includes("FROM wiki_members") ? [
+        ...[PRIMARY_EMAIL, SCHOOL_EMAIL, "jb14296@gmail.com"].map(email => ({ email, role: "owner" })),
+        { email: "editor@example.org", role: "wiki_editor" },
+      ] : [],
+    }) });
+    assert.deepEqual(state.members.filter(m => m.role === "owner").map(m => m.email), [PRIMARY_EMAIL]);
+    const viewer = createViewer(state, { email: SCHOOL_EMAIL });
+    assert.equal(viewer.email, PRIMARY_EMAIL);
+    assert.equal(viewer.role, "owner");
+    assert.equal(createViewer(state, { email: "jb14296@gmail.com" }).isAssignedStaff, false);
+    assert.equal(createViewer(state, { email: "editor@example.org" }).role, "wiki_editor");
+  } finally {
+    if (previous === undefined) delete process.env.WIKI_OWNER_EMAILS;
+    else process.env.WIKI_OWNER_EMAILS = previous;
+  }
 });
 
 test("existing verified password sessions use the same profile", () => {

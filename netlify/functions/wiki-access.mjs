@@ -4,7 +4,7 @@ import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   createAccessPayload,
-  ensureConfiguredOwners,
+  ensureOwner,
   findRole,
   insertAuditEntry,
   json,
@@ -41,7 +41,7 @@ async function mutateAccess(account, body) {
   let committed = false;
   try {
     await client.query("BEGIN");
-    await ensureConfiguredOwners(client);
+    await ensureOwner(client);
     await client.query("SELECT id FROM wiki_settings WHERE id = 1 FOR UPDATE");
     const state = await loadAccessState(client);
     const actorRole = findRole(state, account.email);

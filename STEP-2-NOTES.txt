@@ -10,7 +10,7 @@ What this build adds
 - Cursor/local previews act as the owner and use in-memory test data.
 - Netlify Database stores wiki settings, members, pages, revisions, categories,
   redirects, media metadata, and the audit log.
-- The database starts with both protected owners and a saved front-page revision.
+- The database starts with one protected owner and a saved front-page revision.
 - New pages default to allowing normal contributors to edit them.
 - Assigned wiki editors, admins, and owners can edit even when normal editing is
   disabled for a page.
@@ -27,7 +27,7 @@ Netlify deployment
 - Netlify detects SQL migrations in netlify/database/migrations and applies them
   before publishing the deploy.
 - Keep the existing GOOGLE_CLIENT_ID environment variable if one is configured.
-- Optional additional protected owners can be listed in WIKI_OWNER_EMAILS.
+- The owner is the primary account. The linked school email signs into that account.
 
 API foundation
 - GET /api/wiki/pages/front-page

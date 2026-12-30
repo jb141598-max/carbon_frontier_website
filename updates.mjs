@@ -1,7 +1,7 @@
 import { getStore } from "@netlify/blobs";
 import { OAuth2Client } from "google-auth-library";
 
-const ADMIN_ACCOUNTS = new Set(["jb141598@gmail.com", "jb14296@gmail.com"]);
+const ADMIN_ACCOUNTS = new Set(["jb141598@gmail.com"]);
 const DEFAULT_GOOGLE_CLIENT_ID =
   "609911855152-3q1n4oiiaaokhq0lrr0blf1bdif6ev6q.apps.googleusercontent.com";
 const UPDATES_STORE_NAME = "carbon-frontier-updates";

@@ -2,7 +2,6 @@ import { accountEmail, PRIMARY_EMAIL } from "./account-email.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 
-export const DEFAULT_OWNER_ACCOUNTS = new Set([PRIMARY_EMAIL]);
 export const STAFF_ROLES = new Set(["owner", "admin", "wiki_editor"]);
 export const ASSIGNABLE_ROLES = new Set(["admin", "wiki_editor"]);
 
@@ -126,16 +125,6 @@ export function getEnvironmentValue(name) {
   return globalThis.Netlify?.env?.get(name) || process.env[name] || "";
 }
 
-export function getConfiguredOwnerAccounts() {
-  const owners = new Set(DEFAULT_OWNER_ACCOUNTS);
-  String(getEnvironmentValue("WIKI_OWNER_EMAILS"))
-    .split(/[\s,;]+/)
-    .map(accountEmail)
-    .filter(isValidEmail)
-    .forEach((email) => owners.add(email));
-  return owners;
-}
-
 function getGoogleAudience() {
   return getEnvironmentValue("GOOGLE_CLIENT_ID") || DEFAULT_GOOGLE_CLIENT_ID;
 }
@@ -231,6 +220,7 @@ function normalizeMembers(rows) {
   for (const row of rows || []) {
     const email = accountEmail(row?.email);
     const role = String(row?.role || "").trim().toLowerCase();
+    if (role === "owner" && email !== PRIMARY_EMAIL) continue;
     if (!isValidEmail(email) || !STAFF_ROLES.has(role)) {
       continue;
     }
@@ -242,28 +232,23 @@ function normalizeMembers(rows) {
     });
   }
 
-  const now = new Date().toISOString();
-  getConfiguredOwnerAccounts().forEach((email) => {
-    const existing = membersByEmail.get(email);
-    membersByEmail.set(email, {
-      email,
-      role: "owner",
-      assignedAt: existing?.assignedAt || now,
-      assignedBy: existing?.assignedBy || "system",
-    });
+  const existing = membersByEmail.get(PRIMARY_EMAIL);
+  membersByEmail.set(PRIMARY_EMAIL, {
+    email: PRIMARY_EMAIL,
+    role: "owner",
+    assignedAt: existing?.assignedAt || new Date().toISOString(),
+    assignedBy: existing?.assignedBy || "system",
   });
   return sortMembers(membersByEmail.values());
 }
 
-export async function ensureConfiguredOwners(client) {
-  for (const email of getConfiguredOwnerAccounts()) {
-    await client.query(
-      `INSERT INTO wiki_members (email, role, assigned_by_email)
-       VALUES ($1, 'owner', 'system')
-       ON CONFLICT (email) DO UPDATE SET role = 'owner'`,
-      [email]
-    );
-  }
+export async function ensureOwner(client) {
+  await client.query(
+    `INSERT INTO wiki_members (email, role, assigned_by_email)
+     VALUES ($1, 'owner', 'system')
+     ON CONFLICT (email) DO UPDATE SET role = 'owner' WHERE wiki_members.role <> 'owner'`,
+    [PRIMARY_EMAIL]
+  );
 }
 
 export async function loadAccessState(client, { includeAudit = false } = {}) {
