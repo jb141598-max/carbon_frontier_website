@@ -178,6 +178,40 @@ async function mutateCard(client, body, members, actor) {
     : error("Someone changed or removed this card. Reopen it to see the latest version.", 409);
 }
 
+const validId = id => Number.isInteger(id) && id > 0 && id <= 2147483647;
+
+async function cardReplies(client, body, actor, manager) {
+  if (!validId(body.cardId)) return error("Choose a card.");
+  if (body.action === "list_replies") {
+    if (body.before != null && !validId(body.before)) return error("Invalid reply cursor.");
+    const { rows } = await client.query(
+      `SELECT r.id,r.author,p.username,r.kind,r.message,r.created_at
+       FROM cf_card_replies r LEFT JOIN cf_profiles p ON p.id=r.author
+       WHERE r.card_id=$1 AND ($2::int IS NULL OR r.id<$2)
+       ORDER BY r.id DESC LIMIT 31`, [body.cardId, body.before ?? null]
+    );
+    return json({ replies: rows.slice(0, 30), more: rows.length > 30 });
+  }
+  if (body.action === "remove_reply") {
+    if (!validId(body.replyId)) return error("Choose a reply.");
+    const result = await client.query(
+      `DELETE FROM cf_card_replies WHERE card_id=$1 AND id=$2 AND (author=$3 OR $4::boolean) RETURNING id`,
+      [body.cardId, body.replyId, actor, manager]
+    );
+    return result.rows.length ? json({ ok: true }) : error("This reply is unavailable or you cannot remove it.", 404);
+  }
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!["comment", "fixed", "broken", "passed"].includes(body.kind)) return error("Choose a reply type.");
+  if (body.kind === "comment" && !message) return error("Write a comment or choose a test result.");
+  if (message.length > 2000 || message.includes("\0")) return error("Use up to 2,000 characters for a reply.");
+  const result = await client.query(
+    `INSERT INTO cf_card_replies(card_id,author,kind,message)
+     SELECT id,$2,$3,$4 FROM cf_cards WHERE id=$1 RETURNING id`,
+    [body.cardId, actor, body.kind, message]
+  );
+  return result.rows.length ? json({ ok: true, id: result.rows[0].id }) : error("This card was removed.", 404);
+}
+
 export async function boardRequest(client, account, profileOnly, body) {
   const state = await loadAccessState(client);
   const viewer = createViewer(state, account);
@@ -192,6 +226,9 @@ export async function boardRequest(client, account, profileOnly, body) {
   if (!canBoard) return error("This board is restricted to the Carbon Frontier team.", 403);
   if (!profile?.username) return error("Choose a username in Menu to start using the board.", 409);
   const manager = viewer.canManageEditors;
+  if (["list_replies", "reply", "remove_reply"].includes(body?.action)) {
+    return cardReplies(client, body, profile.id, manager);
+  }
   if (body?.action === "grant" || body?.action === "revoke") {
     return manager ? manage(client, state, body) : error("Only owners and admins can manage access.", 403);
   }
@@ -204,7 +241,14 @@ export async function boardRequest(client, account, profileOnly, body) {
   const { rows } = await client.query(
     `SELECT c.id,c.name,c.color,c.description,c.version,
        COALESCE(json_agg(k ORDER BY k.updated_at DESC,k.id DESC) FILTER (WHERE k.id IS NOT NULL),'[]') AS cards
-     FROM cf_board_columns c LEFT JOIN cf_cards k ON k.status=c.name
+     FROM cf_board_columns c LEFT JOIN (
+       SELECT card.*,summary.reply_count,summary.last_reply,summary.verdict
+       FROM cf_cards card LEFT JOIN (
+         SELECT card_id,count(*)::int AS reply_count,max(id) AS last_reply,
+           (array_agg(kind ORDER BY id DESC) FILTER (WHERE kind <> 'comment'))[1] AS verdict
+         FROM cf_card_replies GROUP BY card_id
+       ) summary ON summary.card_id=card.id
+     ) k ON k.status=c.name
      GROUP BY c.id ORDER BY c.sort_order NULLS LAST,c.id`
   );
   const columns = rows.map(({ cards, ...column }) => column);

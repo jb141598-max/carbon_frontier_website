@@ -176,3 +176,41 @@ test("column descriptions can be set and cleared, with older clients preserving 
   for (const text of ["  New issues  ", "", undefined]) assert.equal((await edit(text)).status, 200);
   assert.deepEqual(writes, ["New issues", "", null]);
 });
+
+test("reply threads are private and use the signed-in author's identity", async () => {
+  const post = { action: "reply", cardId: 22, kind: "fixed", message: "  Retested  ", author: "someone else" };
+  for (const action of ["list_replies","reply","remove_reply"]) {
+    const denied = await boardRequest(stub(null), account, false, { ...post, action });
+    assert.equal(denied.status, 403);
+  }
+  const client = stub("tester");
+  const query = client.query;
+  let writes = 0;
+  client.query = async (sql, values) => {
+    if (!sql.startsWith("INSERT INTO cf_card_replies")) return query(sql);
+    writes++;
+    assert.deepEqual(values, [22, profile.id, "fixed", "Retested"]);
+    return { rows: [{ id: 12 }] };
+  };
+  for (const invalid of [{cardId: -1}, {kind: "unknown"}, {kind: "comment", message: "  "}, {message: "x".repeat(2001)}]) {
+    assert.equal((await boardRequest(client, account, false, { ...post, ...invalid })).status, 400);
+  }
+  assert.equal((await boardRequest(client, account, false, post)).status, 200);
+  assert.equal(writes, 1);
+});
+
+test("reply deletion respects the card, author and server-side role", async () => {
+  for (const manager of [false, true]) {
+    const client = manager ? stub(null, true, "admin") : stub("developer");
+    const query = client.query;
+    client.query = async (sql, values) => {
+      if (!sql.startsWith("DELETE FROM cf_card_replies")) return query(sql);
+      assert.deepEqual(values, [22, 12, profile.id, manager]);
+      return { rows: manager ? [{ id: 12 }] : [] };
+    };
+    const result = await boardRequest(client, account, false, {
+      action: "remove_reply", cardId: 22, replyId: 12, manager: true,
+    });
+    assert.equal(result.status, manager ? 200 : 404);
+  }
+});

@@ -51,6 +51,7 @@
     try {
       const next = await api();
       if (current !== sequence) return;
+      const oldCard = editing && board?.cards.find(c => c.id === editing.id);
       const columnsChanged = JSON.stringify(next.columns) !== JSON.stringify(board?.columns);
       const changed = JSON.stringify(next) !== JSON.stringify(board);
       board = next;
@@ -58,6 +59,15 @@
       main.hidden = false;
       if (changed) {
         render();
+        if ($("editor").open && editing) {
+          const card = next.cards.find(c => c.id === editing.id);
+          if (!card) {
+            $("editor").close();
+            $("notice").textContent = "This card was removed.";
+          } else if (card.last_reply !== oldCard?.last_reply || card.reply_count !== oldCard?.reply_count) {
+            loadReplies(card);
+          }
+        }
         if ($("people").open) renderMembers();
         if (!board.manager) $("column-dialog").close();
         else if (columnsChanged && $("column-dialog").open) renderColumns();
@@ -74,11 +84,11 @@
       if (current === sequence) $("notice").textContent = err.message;
     }
   }
-  async function mutate(data, done) {
+  async function mutate(data, done, messageArea) {
     if (busy) return;
     busy = true;
     ++sequence;
-    const feedback = document.querySelector("dialog[open] .feedback") || $("notice");
+    const feedback = messageArea || document.querySelector("dialog[open] .feedback") || $("notice");
     feedback.textContent = "";
     const buttons = Array.from(document.querySelectorAll("dialog[open] button:enabled"));
     buttons.forEach(b => b.disabled = true);
@@ -95,12 +105,21 @@
     }
   }
 
+  function resultBadge(kind) {
+    const labels = { fixed: "✓ Verified fixed", broken: "Still broken", passed: "✓ Works as expected" };
+    return node("span", labels[kind], "test-result " + kind);
+  }
+
   function makeCard(card) {
     const el = button("", "card", () => edit(card));
     const meta = node("span", null, "meta");
     meta.append(node("span", card.category, "tag " + card.category), node("span", "#" + card.id));
+    if (card.reply_count) {
+      meta.append(node("span", card.reply_count + (card.reply_count === 1 ? " reply" : " replies"), "reply-total"));
+    }
     el.append(meta, node("strong", card.title));
     if (card.description) el.append(node("span", card.description, "preview"));
+    if (card.verdict) el.append(resultBadge(card.verdict));
     const footer = node("span", null, "meta");
     const assigned = member(card.assignee);
     const who = node("span", null, "who");
@@ -130,14 +149,15 @@
     if (max <= 1) return;
     const step = columnStep();
     const first = Math.round(lanes.scrollLeft / step);
-    const visible = Math.round(lanes.clientWidth / step);
+    const visible = Number(getComputedStyle(lanes).getPropertyValue("--visible"));
     $("column-range").textContent = (first + 1) + "–" + Math.min(first + visible, lanes.childElementCount) +
       " of " + lanes.childElementCount;
     $("scroll-left").disabled = lanes.scrollLeft <= 1;
     $("scroll-right").disabled = lanes.scrollLeft >= max - 1;
   }
   function scrollColumns(direction) {
-    lanes.scrollBy({ left: direction * columnStep(),
+    const step = columnStep();
+    lanes.scrollTo({ left: (Math.round(lanes.scrollLeft / step) + direction) * step,
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }
   $("scroll-left").onclick = () => scrollColumns(-1);
@@ -192,6 +212,83 @@
     $("filter").add(new Option(category));
     fields.category.add(new Option(category));
   }
+  const replyForm = $("reply-form");
+  let threadRequest = 0;
+  function makeReply(card, reply) {
+    const item = node("article", null, "reply");
+    const header = node("div", null, "bar");
+    const author = reply.username ? "@" + reply.username : "Former member";
+    const date = new Date(reply.created_at);
+    const time = node("time", date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+    time.dateTime = date.toISOString();
+    header.append(node("strong", author), time);
+    if (board.manager || reply.author === board.me) {
+      header.append(button("Delete", "remove-reply", () => {
+        if (confirm("Delete this reply?")) {
+          $("reply-feedback").classList.remove("posted");
+          mutate({ action: "remove_reply", cardId: card.id, replyId: reply.id }, null, $("reply-feedback"));
+        }
+      }));
+    }
+    item.append(header);
+    if (reply.kind !== "comment") item.append(resultBadge(reply.kind));
+    if (reply.message) item.append(node("p", reply.message));
+    return item;
+  }
+  async function loadReplies(card, before) {
+    const request = ++threadRequest;
+    const list = $("replies");
+    const older = $("older");
+    $("reply-count").textContent = card.reply_count || 0;
+    older.hidden = true;
+    if (!before) {
+      $("thread").scrollTop = 0;
+      list.replaceChildren(node("small", card.reply_count ? "Loading replies…" : "No replies yet."));
+      if (!card.reply_count) return;
+    }
+    try {
+      const { replies, more } = await api({ action: "list_replies", cardId: card.id, before });
+      if (request !== threadRequest || !$("editor").open) return;
+      if (!before) list.replaceChildren();
+      list.append(...replies.map(reply => makeReply(card, reply)));
+      older.hidden = !more;
+      older.textContent = "Show older replies";
+      older.onclick = () => loadReplies(card, replies.at(-1)?.id);
+    } catch (err) {
+      if (request !== threadRequest || !$("editor").open) return;
+      if (!before) list.replaceChildren();
+      older.hidden = false;
+      older.textContent = "Retry loading replies";
+      older.onclick = () => loadReplies(card, before);
+    }
+  }
+  replyForm.onsubmit = async event => {
+    event.preventDefault();
+    if (!editing || busy) return;
+    const message = $("reply-text").value.trim();
+    const kind = $("reply-kind").value;
+    $("reply-feedback").classList.remove("posted");
+    if (!message && kind === "comment") {
+      $("reply-feedback").textContent = "Write a reply or choose a test result.";
+      $("reply-text").focus();
+      return;
+    }
+    $("reply-text").disabled = $("reply-kind").disabled = true;
+    try {
+      await mutate({ action: "reply", cardId: editing.id, kind, message }, () => {
+        replyForm.reset();
+        $("reply-feedback").classList.add("posted");
+        $("reply-feedback").textContent = "Reply posted.";
+      }, $("reply-feedback"));
+    } finally {
+      $("reply-text").disabled = $("reply-kind").disabled = false;
+    }
+  };
+  $("editor").addEventListener("close", () => {
+    ++threadRequest;
+    $("replies").replaceChildren();
+    editing = null;
+  });
   function edit(card, status = board.columns[0].name) {
     if (busy) return;
     editing = card;
@@ -210,7 +307,12 @@
     fields.status.value = card?.status || status;
     fields.assignee.value = card ? member(card.assignee)?.id || "" :
       $("mine").getAttribute("aria-pressed") === "true" ? board.me : "";
+    $("discussion").hidden = !card;
+    $("editor").classList.toggle("has-thread", !!card);
+    replyForm.reset();
+    $("reply-feedback").textContent = "";
     $("editor").showModal();
+    if (card) loadReplies(card);
   }
   form.onsubmit = event => {
     event.preventDefault();
@@ -223,7 +325,7 @@
     });
   };
   $("remove").onclick = () => {
-    if (editing && confirm("Delete card #" + editing.id + " permanently?")) {
+    if (editing && confirm("Delete card #" + editing.id + " and its replies permanently?")) {
       mutate({ action: "delete", id: editing.id, version: editing.version }, () => $("editor").close());
     }
   };

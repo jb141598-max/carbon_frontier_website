@@ -23,7 +23,10 @@ h1 {margin-top:8px;font-size:clamp(34px,4vw,52px);letter-spacing:-.035em}
 #summary,small,.meta,.member .role,#people p {color:var(--muted)}
 #lanes {
   --visible:4;--gap:16px;display:grid;grid-auto-flow:column;gap:var(--gap);
-  grid-auto-columns:minmax(calc((100% + var(--gap)) / var(--visible) - var(--gap)),1fr);
+  /* Spare room expands the tracks when all columns fit. Otherwise show
+     the leading edge of the next column as a scroll cue. */
+  --peek:clamp(48px,8%,128px);
+  grid-auto-columns:minmax(calc((100% - var(--peek)) / var(--visible) - var(--gap)),1fr);
   overflow-x:auto;scroll-snap-type:x proximity;scrollbar-color:#66636f #15151a;
   padding-bottom:12px;overscroll-behavior-x:contain
 }
@@ -98,3 +101,32 @@ textarea {resize:vertical}
 #column-submit {margin-left:auto}
 #delete-summary {margin-top:0;overflow-wrap:anywhere}
 #column-form .feedback {margin:0}
+
+.editor-heading {margin-bottom:18px}
+#editor.has-thread[open] {
+  display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);column-gap:26px;
+  width:min(1000px,94vw);max-height:90vh
+}
+.editor-heading {grid-column:1/-1}
+#discussion {border-left:1px solid var(--line);padding-left:24px;min-width:0;display:flex;flex-direction:column;gap:14px}
+#discussion h3,#reply-feedback {margin:0}
+#reply-form {display:grid;gap:9px}
+#reply-form button {white-space:nowrap}
+#reply-form select {flex:1}
+#thread {overflow-y:auto;max-height:clamp(200px,33vh,420px);scrollbar-color:#52515c transparent}
+.reply {border-top:1px solid var(--line);padding:14px 6px 14px 0;font-size:14px;overflow-wrap:anywhere}
+.reply .bar {flex-wrap:wrap;gap:6px}
+.reply time {color:var(--muted);font-size:12px}
+.reply p {margin:7px 0 0;white-space:pre-wrap;line-height:1.45;color:#e2e1e7}
+.reply .remove-reply {margin-left:auto;color:var(--muted);background:none;border:0;padding:2px 5px;font-size:12px}
+.reply .remove-reply:hover {color:#ff919d}
+#older {font-size:13px;width:100%}
+.test-result {display:inline-flex;width:fit-content;border-radius:6px;font-size:12px;font-weight:700;padding:3px 7px;background:#1c3c31;color:#8fe7b7}
+.test-result.broken {background:#4b242d;color:#ffa8b0}
+.reply .test-result {margin-top:8px}
+.reply-total {margin-left:auto;font-size:12px}
+@media(max-width:850px){
+  #editor.has-thread[open] {display:block;width:min(560px,94vw)}
+  #discussion {padding:18px 0 0;margin-top:20px;border-left:0;border-top:1px solid var(--line)}
+}
+#reply-feedback.posted {color:#8fe7b7}
