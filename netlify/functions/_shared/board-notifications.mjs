@@ -66,7 +66,7 @@ export function validEndpoint(endpoint) {
   } catch { return false; }
 }
 
-export const notificationActions = new Set(["inbox", "mark_read", "preferences", "push_config", "subscribe", "unsubscribe"]);
+export const notificationActions = new Set(["inbox", "mark_read", "preferences", "push_config", "test_push", "subscribe", "unsubscribe"]);
 
 export async function notificationRequest(client, profile, body) {
   const { action, endpoint, id } = body;
@@ -102,6 +102,27 @@ export async function notificationRequest(client, profile, body) {
     )).rows.length;
     return json({ publicKey: await applicationKey(client), active: Boolean(active) });
   }
+  if (action === "test_push") {
+    if (!validEndpoint(endpoint)) return bad("Turn on notifications for this device first.");
+    // Claim one test for this account and device, even if several tabs are open.
+    const { rows: [device] } = await client.query(
+      `UPDATE cf_push_devices d SET last_test_at=NOW() FROM cf_push_keys k
+       WHERE d.member_id=$1 AND d.endpoint=$2
+         AND (d.last_test_at IS NULL OR d.last_test_at < NOW() - INTERVAL '10 seconds')
+       RETURNING d.endpoint,d.p256dh,d.auth,k.public_key,k.private_key`, [me,endpoint]
+    );
+    if (!device) {
+      const active = (await client.query(
+        "SELECT 1 FROM cf_push_devices WHERE member_id=$1 AND endpoint=$2", [me,endpoint]
+      )).rows.length;
+      if (active) return json({ error: "Wait 10 seconds between tests." }, 429);
+    } else {
+      const status = await sendPush(client, device, { kind: "test" });
+      if (status === "accepted") return json({ ok: true });
+      if (status !== "expired") return json({ error: "Couldn’t send the test. Try again in a moment." }, 502);
+    }
+    return json({ error: "This device is no longer registered. Turn notifications on again." }, 410);
+  }
   if (action === "unsubscribe") {
     await client.query("DELETE FROM cf_push_devices WHERE endpoint=$1 AND member_id=$2", [endpoint, me]);
     return json({ ok: true });
@@ -128,22 +149,31 @@ export async function deliverPush(pool, ids) {
      CROSS JOIN cf_push_keys k WHERE n.id=ANY($1::int[]) AND NOT n.is_read
      GROUP BY d.endpoint,k.singleton`, [ids]
   );
-  await Promise.all(rows.map(async device => {
-    const { endpoint, p256dh, auth, total, notice, card, kind } = device;
-    if (!validEndpoint(endpoint)) return;
-    try {
-      // Keep private titles and replies off lock screens.
-      const payload = total > 1 ? { total } : { notice, card, kind };
-      const { headers, body } = generateRequestDetails({ endpoint, keys: { p256dh, auth } }, JSON.stringify(payload), {
-        TTL: 3600, vapidDetails: { subject: "https://carbonfrontier.net",
-          publicKey: device.public_key, privateKey: device.private_key }
-      });
-      const response = await fetch(endpoint, { method: "POST", headers, body,
-        redirect: "error", signal: AbortSignal.timeout(4000) });
-      await response.body?.cancel();
-      if ([404,410].includes(response.status)) {
-        await pool.query("DELETE FROM cf_push_devices WHERE endpoint=$1 AND auth=$2", [endpoint,auth]);
-      } else if (!response.ok) console.warn("Board push rejected", response.status);
-    } catch { console.warn("Board push delivery failed"); }
+  await Promise.all(rows.map(device => {
+    const { total, notice, card, kind } = device;
+    // Keep private titles and replies off lock screens.
+    return sendPush(pool, device, total > 1 ? { total } : { notice, card, kind });
   }));
+}
+
+async function sendPush(db, device, payload) {
+  const { endpoint, p256dh, auth } = device;
+  if (!validEndpoint(endpoint)) return "failed";
+  try {
+    const { headers, body } = generateRequestDetails({ endpoint, keys: { p256dh, auth } }, JSON.stringify(payload), {
+      TTL: payload.kind === "test" ? 60 : 3600,
+      vapidDetails: { subject: "https://carbonfrontier.net",
+        publicKey: device.public_key, privateKey: device.private_key }
+    });
+    const response = await fetch(endpoint, { method: "POST", headers, body,
+      redirect: "error", signal: AbortSignal.timeout(4000) });
+    await response.body?.cancel();
+    if (response.ok) return "accepted";
+    if ([404,410].includes(response.status)) {
+      await db.query("DELETE FROM cf_push_devices WHERE endpoint=$1 AND auth=$2", [endpoint,auth]);
+      return "expired";
+    }
+    console.warn("Board push rejected", response.status);
+  } catch { console.warn("Board push delivery failed"); }
+  return "failed";
 }

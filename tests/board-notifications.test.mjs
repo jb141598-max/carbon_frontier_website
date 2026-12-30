@@ -72,3 +72,44 @@ test("the service worker shows only a card reference and opens the corresponding
   await task;
   assert.equal(opened,"https://carbonfrontier.net/board?card=12&notice=23");
 });
+
+test("test pushes require a registered endpoint for this account and respect the device cooldown", async () => {
+  const endpoint = "https://fcm.googleapis.com/fcm/send/example";
+  let registered = false;
+  const db = { query: async (sql, params) => {
+    assert.deepEqual(params, ["me", endpoint]);
+    if (sql.startsWith("UPDATE cf_push_devices")) {
+      assert.match(sql, /d\.member_id=\$1 AND d\.endpoint=\$2/);
+      assert.match(sql, /last_test_at < NOW\(\) - INTERVAL '10 seconds'/);
+      return { rows: [] };
+    }
+    assert.match(sql, /SELECT 1 FROM cf_push_devices WHERE member_id=\$1 AND endpoint=\$2/);
+    return { rows: registered ? [{}] : [] };
+  }};
+  const run = url => notificationRequest(db, { id: "me" }, {
+    action: "test_push", member_id: "other", endpoint: url
+  });
+  assert.equal((await run("https://example.org/device")).status, 400);
+  assert.equal((await run(endpoint)).status, 410);
+  registered = true;
+  assert.equal((await run(endpoint)).status, 429);
+});
+
+test("a test push displays its own fixed message and opens the inbox without a card", async () => {
+  const handlers = {};
+  let message, opened, task;
+  const self = {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    location: {origin:"https://carbonfrontier.net"},
+    registration: {async showNotification(title, options) { message = options; }},
+    clients: {async openWindow(url) { opened = url; }}
+  };
+  runInNewContext(readFileSync(new URL("../board-sw.js", import.meta.url),"utf8"), {self,URL});
+  const waitUntil = promise => { task = promise; };
+  handlers.push({ data:{ json:()=>({kind:"test",card:12,notice:23}) }, waitUntil });
+  await task;
+  assert.match(message.body, /^Test successful!/);
+  handlers.notificationclick({ notification:{...message,close(){}}, waitUntil });
+  await task;
+  assert.equal(opened,"https://carbonfrontier.net/board?inbox=1");
+});

@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=6">
+  <link rel="stylesheet" href="/board.css?v=7">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=6"></script>
+  <script defer src="/board.js?v=7"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -126,6 +126,7 @@
     <div class="bar"><h2 id="inbox-title">Notifications</h2><button class="close" type="button" aria-label="Close">×</button></div>
     <div class="push-panel">
       <div class="bar"><strong>On this device</strong><button id="push-toggle" type="button" disabled>Checking…</button></div>
+      <button id="push-test" type="button" hidden>Send test notification</button>
       <small id="push-status" role="status"></small>
       <details>
         <summary>Notification preferences</summary>

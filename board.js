@@ -45,7 +45,11 @@
       document.querySelector(".cf-board-link")?.remove();
     }
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Unable to reach the board.");
+    if (!response.ok) {
+      const error = new Error(result.error || "Unable to reach the board.");
+      error.status = response.status;
+      throw error;
+    }
     return result;
   }
   async function refresh() {
@@ -122,6 +126,7 @@
   const prefs = $("preferences");
   const pushButton = $("push-toggle");
   const pushStatus = $("push-status");
+  const pushTest = $("push-test");
   let inboxSequence = 0;
   function setUnread(count) {
     $("unread").hidden = !count;
@@ -192,6 +197,7 @@
     } catch (err) { inboxError.textContent = err.message; }
   };
   async function preparePush() {
+    pushTest.hidden = true;
     pushButton.disabled = true;
     pushButton.textContent = "Checking…";
     pushStatus.textContent = "";
@@ -219,8 +225,25 @@
       pushStatus.textContent = pushButton.disabled ? "Allow notifications for this site in your browser settings first."
         : active ? "Device alerts are on. Card titles and replies stay private."
         : "Get alerts even when the board tab is closed.";
+      pushTest.hidden = !active;
+      pushTest.disabled = false;
+      pushTest.onclick = async () => {
+        if (!active) return;
+        pushTest.disabled = pushButton.disabled = true;
+        pushStatus.textContent = "Sending test…";
+        try {
+          await api({ action: "test_push", endpoint: existing.endpoint });
+          pushStatus.textContent = "Test sent. If no alert appears, check your browser and system notification settings.";
+        } catch (err) {
+          if (err.status === 410) await preparePush();
+          pushStatus.textContent = err.message;
+        } finally {
+          pushTest.disabled = false;
+          if (!pushTest.hidden) pushButton.disabled = false;
+        }
+      };
       pushButton.onclick = async () => {
-        pushButton.disabled = true;
+        pushTest.disabled = pushButton.disabled = true;
         try {
           if (active) {
             await api({ action: "unsubscribe", endpoint: existing.endpoint });
@@ -234,7 +257,7 @@
         } catch (err) {
           pushStatus.textContent = err.name === "NotAllowedError"
             ? "Notifications weren’t allowed. Check this site’s permissions and try again." : err.message;
-          pushButton.disabled = false;
+          pushTest.disabled = pushButton.disabled = false;
         }
       };
     } catch (err) {

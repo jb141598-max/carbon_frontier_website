@@ -159,6 +159,7 @@ legend {font-size:14px;color:#dedde6;font-weight:700;padding:0 5px}
 .push-panel {margin:18px 0;background:#131317;border:1px solid var(--line);border-radius:12px;padding:14px}
 #inbox .bar {flex-wrap:wrap}
 #inbox .bar button:not(.close),#preferences button {font-size:13px;padding:7px 10px;margin-left:auto}
+#push-test {width:100%;margin:12px 0 4px;padding:8px 10px;font-size:14px}
 #push-status {display:block;margin:6px 0 12px}
 #inbox summary {cursor:pointer;font-size:14px;color:#d3d0df}
 #preferences {padding-top:10px}
