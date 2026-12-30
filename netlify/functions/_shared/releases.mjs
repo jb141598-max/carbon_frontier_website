@@ -33,17 +33,45 @@ export async function current(db) {
 export async function save(db, revision, state, action, actor=null) {
   return (await db.query(
     `WITH changed AS (
-       UPDATE cf_release_control SET revision=revision+1,state=$2::jsonb
+       UPDATE cf_release_control SET revision=revision+1,
+         state=($2::jsonb - 'emergency') || CASE WHEN state ? 'emergency'
+           THEN jsonb_build_object('emergency', state->'emergency') ELSE '{}'::jsonb END
        WHERE id=1 AND revision=$1 RETURNING revision,state
      ) INSERT INTO cf_release_history(revision,state,action,actor)
        SELECT revision,state,$3,$4::uuid FROM changed RETURNING revision`,
     [revision,JSON.stringify(state),action,actor])).rows[0]?.revision;
 }
+// An emergency must work mid-publish without invalidating the worker's revision.
+// Both writers lock the same row. The publisher preserves the newest incident,
+// while this operation replaces only the incident and its short owner audit trail.
+const reasons=["general","saving","servers","bug","update"];
+async function setEmergency(db,profile,b,state,now) {
+  const previous=state.emergency || {revision:0,active:false};
+  if(b.emergencyRevision!==previous.revision) return conflict();
+  if(typeof b.active!=="boolean" || (!b.active && !previous.active))
+    return invalid("Choose whether to start or end maintenance.");
+  const reason=b.active?b.reason:"general";
+  if(!reasons.includes(reason) || (b.active && ![0,5,10,15,30,60,120].includes(b.minutes)))
+    return invalid("Choose a maintenance message and estimate.");
+  const until=b.active && b.minutes ? now+b.minutes*60 : 0;
+  const action=b.active?(previous.active?"Notice updated":"Maintenance started"):"Maintenance ended";
+  const incident={active:b.active,revision:previous.revision+1,reason,until,
+    since:b.active?(previous.since||now):0,
+    history:[{actor:profile.id,at:now,action,reason,until},...(previous.history||[])].slice(0,25)};
+  const {rows}=await db.query(`UPDATE cf_release_control
+    SET state=jsonb_set(state,'{emergency}',$1::jsonb)
+    WHERE id=1 AND coalesce((state#>>'{emergency,revision}')::integer,0)=$2
+    RETURNING revision`,[JSON.stringify(incident),previous.revision]);
+  return rows.length ? json({ok:true,emergencyRevision:incident.revision}) : conflict();
+}
 export function publicState({revision,state},now=seconds()) {
   // A pending or failed import must never trigger a player countdown or hold.
   const p=["scheduled","publishing","failed"].includes(state.plan?.phase) ? state.plan : null;
   const at=p?.at || 0;
-  return {ok:true,revision,at, gate:state.gate, minimum:state.minimum,
+  const incident=state.emergency;
+  return {ok:true,revision,at, gate:incident?.active?"maintenance":state.gate, minimum:state.minimum,
+    emergencyRevision:incident?.revision||0,
+    reason:incident?.active?incident.reason:"general", estimate:incident?.active?incident.until:0,
     phase:p?.phase || "idle", restart:p?.restart===true, now,
     message:p?.notice || "update", release:p?.id || "", drainBefore:state.drainBefore || 0};
 }
@@ -66,6 +94,7 @@ export async function ownerRelease(db,viewer,profile,b) {
   if (viewer.canManageAdmins!==true) return json({error:"Owner access required."},403);
   const {revision,state}=await current(db);
   const p=state.plan, now=seconds(), op=b.op;
+  if(op==="emergency") return setEmergency(db,profile,b,state,now);
   if(op==="read") {
     const {rows:history}=await db.query(`SELECT revision,action,occurred_at,
       coalesce(nullif(state->'plan','null'::jsonb),nullif(state->'live','null'::jsonb)) - 'files' AS info
@@ -121,7 +150,8 @@ export async function ownerRelease(db,viewer,profile,b) {
     if(op==="postpone" && (!validTime(b.at,now) || b.at<=p.at)) return invalid("Choose a later time.");
     if(op==="cancel") state.plan=null;
     else p.at=op==="now" ? now : b.at;
-  } else if(["open","pause","maintenance"].includes(op)) {
+  } else if(["open","pause"].includes(op)) {
+    if(state.emergency?.active) return invalid("End emergency maintenance first.");
     if(p && ["publishing","failed"].includes(p.phase)) return invalid("Resolve the pending publication first.");
     if(p?.phase==="importing") delete p.importStarted;
     state.gate=op;

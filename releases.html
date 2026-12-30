@@ -5,8 +5,8 @@
 <title>Releases | Carbon Frontier</title>
 <link rel="icon" href="/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=3">
-<script type="module" src="/releases.js?v=4"></script></head>
+<link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=4">
+<script type="module" src="/releases.js?v=5"></script></head>
 <body>
 <header class="bar"><div class="eyebrow"><img src="/favicon.png" alt="" width="30" height="30"> Carbon Frontier <span>Owner only</span></div><a href="/board">← Team board</a></header>
 <p id="feedback" role="status">Checking access…</p>
@@ -54,8 +54,26 @@
 </div><aside>
 <section><div class="bar"><h2>Public access</h2><strong id="gate"></strong></div>
 <p id="current"></p>
-<div class="controls"><button data-op="pause">Pause world joins</button><button data-op="maintenance">Start maintenance</button><button data-op="open">Reopen joins</button></div>
-<small>Maintenance also moves active players to the menu after a confirmed save. Staging stays available. Manual restrictions stay in effect until you reopen joins.</small>
+<div class="controls"><button data-op="pause">Pause world joins</button><button data-op="open">Reopen joins</button></div>
+<small>Pausing keeps existing players in their factories. Staging remains available.</small>
+</section>
+<section id="emergency">
+<div class="bar"><h2>Emergency maintenance</h2><strong id="incident" role="status">Off</strong></div>
+<p>Block public world joins and return players to the menu after their factory save is confirmed. Servers check in about every 20 seconds.</p>
+<p id="active-notice" hidden></p>
+<label>Player notice<select id="reason">
+<option value="general">Maintenance in progress</option>
+<option value="saving">We’re fixing a factory save issue</option>
+<option value="servers">We’re restoring server connections</option>
+<option value="bug">We’re fixing a gameplay issue</option>
+<option value="update">We’re applying a game update</option>
+</select></label>
+<label>Estimated time remaining<select id="estimate">
+<option value="0">No estimate</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option>
+</select></label>
+<small>Estimates count down from when you save. Only you can end maintenance. Scheduled releases continue independently.</small>
+<div class="controls"><button id="start-emergency" class="primary">Start maintenance</button><button id="stop-emergency" hidden>End maintenance</button></div>
+<details><summary>Maintenance history</summary><div id="incidents"></div></details>
 </section>
 <section><h2>Reporting servers</h2><p>Public servers heard from in the last 75 seconds.</p><div id="servers"></div></section>
 <section><h2>Rollback</h2><p id="rollback-info"></p><button id="rollback" hidden>Schedule previous files</button><small>Re-publishing older code leaves player saves in place. Check save compatibility first.</small></section>

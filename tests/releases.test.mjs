@@ -3,6 +3,44 @@ import assert from "node:assert/strict";
 import {ownerRelease,publicState,releaseReport,validFile} from "../netlify/functions/_shared/releases.mjs";
 import {publishFile,hash} from "../netlify/functions/_shared/release-publish.mjs";
 
+test("emergency controls are owner-only and independent of the publisher",async()=>{
+  const request={op:"emergency",emergencyRevision:0,active:true,reason:"saving",minutes:15};
+  const actor={id:"private-owner"}, owner={canManageAdmins:true};
+  assert.equal((await ownerRelease(null,{},actor,request)).status,403);
+  const now=Math.floor(Date.now()/1000);
+  const plan={phase:"publishing",started:now,at:now-5,id:"launch",restart:true};
+  const row={revision:42,state:{plan,gate:"pause",minimum:{menu:1,world:3}}};
+  let writes=0;
+  const db={async query(sql,params){
+    if(sql.startsWith("SELECT revision,state")) return {rows:[structuredClone(row)]};
+    assert.match(sql,/jsonb_set/);
+    if(params[1] !== (row.state.emergency?.revision||0)) return {rows:[]};
+    row.state.emergency=JSON.parse(params[0]);
+    writes++;
+    return {rows:[{revision:row.revision}]};
+  }};
+  const change=async edits=>(await ownerRelease(db,owner,actor,{...request,...edits})).status;
+  for(const edits of [{reason:"unapproved"},{minutes:-1},{minutes:"5"},{active:1}])
+    assert.equal(await change(edits),400);
+  assert.equal(writes,0);
+  assert.equal(await change({}),200);
+  assert.equal(await change({active:false}),409);
+  const live=publicState(row);
+  assert.equal(live.gate,"maintenance");
+  assert.equal(live.reason,"saving");
+  assert.equal(live.emergencyRevision,1);
+  assert.ok(live.estimate>=now+900);
+  assert.equal(publicState(row,now+2000).gate,"maintenance");
+  assert(!JSON.stringify(live).includes(actor.id));
+  assert.equal(await change({emergencyRevision:1,reason:"servers",minutes:0}),200);
+  assert.equal(publicState(row).estimate,0);
+  assert.equal(await change({emergencyRevision:2,active:false}),200);
+  assert.equal(publicState(row).gate,"pause");
+  assert.equal(publicState(row).phase,"publishing");
+  assert.equal(row.revision,42);
+  assert.equal(row.state.emergency.history.length,3);
+});
+
 test("owner required and game reports cannot read private approval data",async()=>{
   assert.equal((await ownerRelease(null,{canManageEditors:true},null,{op:"read",owner:true})).status,403);
   assert.equal((await releaseReport(null,{place:"98680981636145"})).status,400);

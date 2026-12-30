@@ -99,12 +99,38 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
       "At release, new world joins pause. Active factories wait for a confirmed save before moving. Publishing starts on the next clock tick." :
       "Existing sessions stay on their current build. New world joins pause during publishing. Only use this for compatible updates.";
   }
+  let incidentRevision;
+  function renderMaintenance(s,hold) {
+    const e=s.emergency||{revision:0,active:false}, active=e.active;
+    const label=reason=>Array.from($("reason").options).find(o=>o.value===reason)?.textContent||"Maintenance in progress";
+    if(incidentRevision!==e.revision){
+      incidentRevision=e.revision;
+      $("reason").value=e.reason||"general";
+      $("estimate").value="0";
+    }
+    $("incident").textContent=active?"Active":"Off";
+    $("emergency").classList.toggle("active",active);
+    $("start-emergency").textContent=active?"Update notice":"Start maintenance";
+    $("stop-emergency").hidden=!active;
+    $("active-notice").hidden=!active;
+    if(active){
+      const eta=e.until ? (e.until<=data.now?"Estimate passed":"Estimated return · "+displayTime(e.until,zone)):"No estimate";
+      $("active-notice").textContent=label(e.reason)+" · "+eta+
+        (hold || s.gate!=="open"?" · Another hold also applies.":"");
+    }
+    $("incidents").replaceChildren();
+    for(const item of e.history||[]) entry("incidents",item.action,
+      displayTime(item.at,zone)+(item.until?" · Estimate "+displayTime(item.until,zone):""));
+    if(!e.history?.length) entry("incidents","No maintenance activity yet","");
+  }
   function render(changed) {
     const {state:s,history,servers,configured,now}=data, p=s.plan, planned=p?.phase==="scheduled" && !p.resolvedAt;
     main.hidden=false;
     const importing=p?.phase==="importing", importFailed=p?.phase==="import_failed";
     $("phase").textContent=p?.refreshing?"Fetching latest builds":p?.resolvedAt && p.phase==="scheduled"?"Ready to publish":importing?"Importing from Roblox":importFailed?"Import failed":p?.phase||"No release queued";
-    $("gate").textContent=p && !importing && !importFailed && p.at<=now ? "Release hold" : ({open:"Open",pause:"Joins paused",maintenance:"Maintenance"})[s.gate];
+    const hold=p && !importing && !importFailed && p.at<=now;
+    renderMaintenance(s,hold);
+    $("gate").textContent=s.emergency?.active?"Maintenance":hold?"Release hold":({open:"Open",pause:"Joins paused",maintenance:"Maintenance"})[s.gate];
     $("gate").className=$("gate").textContent==="Open"?"open":"";
     $("current").textContent=s.live?"Last published · "+s.live.name+" · "+s.live.version:"No publication recorded yet.";
     $("key").hidden=configured;
@@ -140,7 +166,7 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
       $("outcome").textContent=p.refreshing?"Checking both the version history and files before publishing.":importFailed ? p.error+" No public places changed. Clear this import to try again." :
         importing ? "You can close this page. The countdown will start once all selected places are ready." : p.error||(!planned?"Keep joins paused until both public places are verified.":"");
     }
-    document.querySelectorAll("[data-op]").forEach(b=>b.disabled=b.dataset.op===s.gate || ["publishing","failed"].includes(p?.phase));
+    document.querySelectorAll("[data-op]").forEach(b=>b.disabled=!!s.emergency?.active || b.dataset.op===s.gate || ["publishing","failed"].includes(p?.phase));
     $("rollback-info").textContent=s.previous?"Restore "+s.previous.version+" · "+Object.keys(s.previous.files).map(k=>destination[k]).join(", "):"Available once a replaced file has a previous approved version.";
     $("rollback").hidden=!s.previous||!!p||!configured;
     $("servers").replaceChildren();
@@ -183,7 +209,9 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
       feedback(fields.sources?"Checking published versions on Roblox…":"Saving release settings…");
       await post({op,revision:data.revision,...fields});
       feedback(fields.sources?"":"Release settings updated.");
-      $("plan").reset(); $("time-zone").value=zone; setTime(Date.now()/1000+3600);
+      if(op!=="emergency"){
+        $("plan").reset(); $("time-zone").value=zone; setTime(Date.now()/1000+3600);
+      }
     } catch(e){feedback(e.message)}
     finally {busy=false;main.inert=false;await refresh(true)}
   }
@@ -235,7 +263,17 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
     if(at===null) { $("when").reportValidity(); $("occurrence").reportValidity(); return; }
     change("rollback","Republish the previous approved files? Confirm they can read current saves."+date(at),
       {at,restart:true,notice:"maintenance",approved:true})};
-  for(const b of document.querySelectorAll("[data-op]")) b.onclick=()=>change(b.dataset.op,
-    b.dataset.op==="maintenance"?"Pause world joins and return active players after saving now?":b.textContent+" now?");
+  $("start-emergency").onclick=()=>{
+    const minutes=Number($("estimate").value);
+    const question=data.state.emergency?.active?"Update the notice for all public servers?":
+      "Start emergency maintenance? New factory joins will pause and players will return to the menu after a confirmed save.";
+    change("emergency",question+"\n\n"+$("reason").selectedOptions[0].textContent+
+      (minutes?" · About "+minutes+" min":" · No estimate")+"\nYou must end maintenance manually.",
+      {emergencyRevision:incidentRevision,active:true,reason:$("reason").value,minutes});
+  };
+  $("stop-emergency").onclick=()=>change("emergency",
+    "End emergency maintenance? World joins resume unless another hold applies.",
+    {emergencyRevision:incidentRevision,active:false});
+  for(const b of document.querySelectorAll("[data-op]")) b.onclick=()=>change(b.dataset.op,b.textContent+" now?");
   refresh();setInterval(tick,1000);setInterval(()=>{if(!document.hidden && !main.hidden) refresh(true)},15000);
 })();

@@ -30,6 +30,14 @@ input::file-selector-button{color:white;background:#33333f;border:none;padding:7
 .actions{margin-top:22px;justify-content:flex-start}.controls{display:grid;gap:9px}
 #gate,#phase{font-weight:700;font-size:13px;border-radius:6px;padding:5px 9px;background:#33303a;color:#dfd7f2}
 #gate.open{background:#183e32;color:#82e6b2}
+#emergency label{display:block;margin:14px 0 0}
+#emergency .controls,#emergency details{margin-top:16px}
+#emergency summary{cursor:pointer;color:var(--muted);font-size:14px}
+#incident{border-radius:6px;background:#30303a;color:#dad9e1;padding:5px 9px;font-size:13px}
+#emergency.active{border-color:#cc4652}
+#emergency.active #incident,#active-notice{background:#431f28;color:#ffbec5}
+#active-notice{padding:12px;border-radius:9px}
+#emergency.active #stop-emergency{background:#1b4234;border-color:#38795c;color:#a8efcf}
 #key,#outcome:not(:empty),#feedback:not(:empty){border-left:3px solid #ec9a5b;background:#33251f;color:#ffd8af;padding:12px 14px;border-radius:5px}
 #feedback:not(:empty){position:sticky;top:8px;z-index:2;box-shadow:0 8px 22px #0004}
 .entry{padding:14px 0;border-bottom:1px solid var(--line);font-size:15px}.entry:last-child{border:none;padding-bottom:0}
