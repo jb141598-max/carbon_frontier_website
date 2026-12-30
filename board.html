@@ -9,10 +9,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=2">
+  <link rel="stylesheet" href="/board.css?v=3">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=2"></script>
+  <script defer src="/board.js?v=3"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -55,8 +55,13 @@
       <select id="filter" aria-label="Category"><option value="">All categories</option></select>
       <button id="mine" aria-pressed="false">Assigned to me</button>
       <span id="summary"></span>
+      <div id="scroll-controls" class="bar" hidden>
+        <button id="scroll-left" aria-label="Scroll columns left" aria-controls="lanes">←</button>
+        <span id="column-range"></span>
+        <button id="scroll-right" aria-label="Scroll columns right" aria-controls="lanes">→</button>
+      </div>
     </div>
-    <div id="lanes"></div>
+    <div id="lanes" role="region" aria-label="Board columns" tabindex="0"></div>
   </main>
   <dialog id="editor" aria-labelledby="card-title">
     <form id="card-form">
@@ -76,11 +81,17 @@
   </dialog>
   <dialog id="column-dialog" aria-labelledby="column-title">
     <div class="bar"><h2 id="column-title">Manage columns</h2><button class="close" type="button" aria-label="Close">×</button></div>
-    <div id="column-list"></div>
+    <div id="column-order">
+      <small>Drag a row or use the arrows to reorder columns. Changes save automatically.</small>
+      <div id="column-list"></div>
+    </div>
     <form id="column-form">
       <div id="column-details">
         <label>Column name<input id="column-name" placeholder="e.g. Ready for testing" required maxlength="40"></label>
         <label>Dot color<input id="dot-color" type="color" value="#c5a7ff"></label>
+        <label class="description-field">Description (optional)
+          <textarea id="column-description" rows="3" maxlength="500" placeholder="What belongs in this column?"></textarea>
+        </label>
       </div>
       <div id="column-removal" hidden>
         <p id="delete-summary"></p>

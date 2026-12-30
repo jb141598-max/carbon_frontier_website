@@ -120,6 +120,31 @@
     };
     return el;
   }
+  const lanes = $("lanes");
+  function columnStep() {
+    return lanes.firstElementChild.getBoundingClientRect().width + parseFloat(getComputedStyle(lanes).columnGap);
+  }
+  function updateScrollControls() {
+    const max = lanes.scrollWidth - lanes.clientWidth;
+    $("scroll-controls").hidden = max <= 1;
+    if (max <= 1) return;
+    const step = columnStep();
+    const first = Math.round(lanes.scrollLeft / step);
+    const visible = Math.round(lanes.clientWidth / step);
+    $("column-range").textContent = (first + 1) + "–" + Math.min(first + visible, lanes.childElementCount) +
+      " of " + lanes.childElementCount;
+    $("scroll-left").disabled = lanes.scrollLeft <= 1;
+    $("scroll-right").disabled = lanes.scrollLeft >= max - 1;
+  }
+  function scrollColumns(direction) {
+    lanes.scrollBy({ left: direction * columnStep(),
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
+  $("scroll-left").onclick = () => scrollColumns(-1);
+  $("scroll-right").onclick = () => scrollColumns(1);
+  lanes.addEventListener("scroll", updateScrollControls);
+  new ResizeObserver(updateScrollControls).observe(lanes);
+
   function render() {
     if (!board) return;
     const term = $("search").value.trim().toLowerCase();
@@ -132,7 +157,7 @@
     $("summary").textContent = cards.length + " of " + board.cards.length + " cards";
     $("team").textContent = "Team (" + board.members.length + ")";
     $("columns").hidden = !board.manager;
-    $("lanes").replaceChildren(...board.columns.map(({name: status, color}) => {
+    lanes.replaceChildren(...board.columns.map(({name: status, color, description}) => {
       const lane = node("section", null, "lane");
       lane.style.setProperty("--dot", color);
       const list = cards.filter(c => c.status === status);
@@ -140,7 +165,9 @@
       const add = button("+", "add", () => edit(null, status));
       add.setAttribute("aria-label", "New card in " + status);
       head.append(node("h2", status), node("span", list.length, "count"), add);
-      lane.append(head, ...list.map(makeCard));
+      lane.append(head);
+      if (description) lane.append(node("p", description, "lane-description"));
+      lane.append(...list.map(makeCard));
       if (!list.length) lane.append(button("＋ Add card", "empty", () => edit(null, status)));
       lane.ondragover = event => {
         if (!dragging || busy) return;
@@ -159,6 +186,7 @@
       };
       return lane;
     }));
+    updateScrollControls();
   }
   for (const category of ["Task","Bug","Feature","Idea"]) {
     $("filter").add(new Option(category));
@@ -205,11 +233,12 @@
     selectedColumn = column;
     columnForm.querySelector(".feedback").textContent = "";
     $("column-title").textContent = deleting ? "Delete column?" : column ? "Edit column" : "Manage columns";
-    $("column-list").hidden = !!column;
+    $("column-order").hidden = !!column;
     $("column-details").hidden = $("column-name").disabled = deleting;
     $("column-removal").hidden = !deleting;
     $("column-cancel").hidden = !column;
     $("column-name").value = column?.name || "";
+    $("column-description").value = column?.description || "";
     $("dot-color").value = column?.color || "#c5a7ff";
     $("column-submit").textContent = deleting ? "Delete column" : column ? "Save changes" : "Add column";
     $("move-target").disabled = true;
@@ -224,8 +253,26 @@
       $("move-label").hidden = $("move-target").disabled = !count;
     }
   }
+  let draggedColumn = null;
+  async function moveColumn(from, to, focusClass) {
+    if (busy || from === to || to < 0 || to >= board.columns.length) return;
+    const previous = board.columns.map(c => c.id);
+    const order = previous.slice();
+    order.splice(to, 0, order.splice(from, 1)[0]);
+    await mutate({ action: "reorder_columns", previous, order });
+    if (focusClass && $("column-dialog").open) {
+      const row = $("column-list").children[to];
+      const control = row?.querySelector("." + focusClass);
+      if (control) (control.disabled ? row.querySelector(".column-move:enabled") : control)?.focus();
+    }
+  }
+  function clearColumnDrag() {
+    draggedColumn = null;
+    for (const row of $("column-list").children) row.classList.remove("moving", "before", "after");
+  }
   function renderColumns() {
-    $("column-list").replaceChildren(...board.columns.map(column => {
+    clearColumnDrag();
+    $("column-list").replaceChildren(...board.columns.map((column, index) => {
       const row = node("div", null, "column-row");
       const dot = node("span", null, "column-dot");
       dot.style.backgroundColor = column.color;
@@ -236,7 +283,39 @@
       const remove = button("Delete", "delete-column", () => showColumnForm(column, true));
       remove.disabled = board.columns.length === 1;
       if (remove.disabled) remove.title = "The board needs at least one column.";
-      row.append(dot, node("strong", column.name), editButton, remove);
+      const up = button("↑", "column-move up", () => moveColumn(index, index - 1, "up"));
+      const down = button("↓", "column-move down", () => moveColumn(index, index + 1, "down"));
+      up.setAttribute("aria-label", "Move " + column.name + " up");
+      down.setAttribute("aria-label", "Move " + column.name + " down");
+      up.disabled = index === 0;
+      down.disabled = index === board.columns.length - 1;
+      row.draggable = board.columns.length > 1;
+      row.ondragstart = event => {
+        if (busy) return event.preventDefault();
+        draggedColumn = index;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", String(column.id));
+        row.classList.add("moving");
+      };
+      row.ondragover = event => {
+        if (draggedColumn === null || draggedColumn === index) return;
+        event.preventDefault();
+        row.classList.add(draggedColumn > index ? "before" : "after");
+      };
+      row.ondragleave = event => {
+        if (!row.contains(event.relatedTarget)) row.classList.remove("before", "after");
+      };
+      row.ondrop = event => {
+        if (draggedColumn === null) return;
+        event.preventDefault();
+        const from = draggedColumn;
+        clearColumnDrag();
+        moveColumn(from, index);
+      };
+      row.ondragend = clearColumnDrag;
+      const grip = node("span", "⠿", "column-grip");
+      grip.setAttribute("aria-hidden", "true");
+      row.append(grip, dot, node("strong", column.name), up, down, editButton, remove);
       return row;
     }));
   }
@@ -251,7 +330,7 @@
     const { id, version } = selectedColumn || {};
     const data = $("column-removal").hidden
       ? { action: id ? "edit_column" : "add_column", id, version,
-          name: $("column-name").value, color: $("dot-color").value }
+          name: $("column-name").value, color: $("dot-color").value, description: $("column-description").value }
       : { action: "delete_column", id, version, destination: Number($("move-target").value) || null };
     mutate(data, () => showColumnForm());
   };
@@ -287,7 +366,7 @@
   window.addEventListener("storage", event => { if (!event.key || event.key === key) location.reload(); });
   window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
   window.addEventListener("cf-profile-updated", refresh);
-  const sync = () => { if (!document.hidden && !busy && !dragging) refresh(); };
+  const sync = () => { if (!document.hidden && !busy && !dragging && draggedColumn === null) refresh(); };
   document.addEventListener("visibilitychange", sync);
   setInterval(sync, 30000);
   refresh();

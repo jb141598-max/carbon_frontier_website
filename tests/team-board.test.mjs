@@ -13,7 +13,7 @@ function stub(role, staff = false, wikiRole = "wiki_editor") {
       if (sql.includes("FROM wiki_settings")) return { rows: [{ visibility: "public", editing_mode: "open" }] };
       if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: wikiRole }] : [] };
       if (sql.includes("FROM cf_profiles")) return { rows: [member] };
-      if (sql.includes("FROM cf_board_columns") && (role || staff)) return { rows: [{ id: 1, name: "Backlog", color: "#aca9bc", version: 1, cards: [] }] };
+      if (sql.includes("FROM cf_board_columns") && (role || staff)) return { rows: [{ id: 1, name: "Backlog", color: "#aca9bc", description: "New requests", version: 1, cards: [] }] };
       throw new Error("Unexpected query " + sql);
     },
   };
@@ -90,7 +90,8 @@ test("ordinary members and wiki editors can read columns but cannot manage them"
   for (const client of [stub("tester"), stub("developer"), stub("contributor"), stub(null, true)]) {
     const board = await (await boardRequest(client, account, false, null)).json();
     assert.equal(board.columns[0].color, "#aca9bc");
-    for (const action of ["add_column", "edit_column", "delete_column"]) {
+    assert.equal(board.columns[0].description, "New requests");
+    for (const action of ["add_column", "edit_column", "delete_column", "reorder_columns"]) {
       const response = await boardRequest(client, account, false, { action, id: 1, version: 1 });
       assert.equal(response.status, 403);
     }
@@ -135,4 +136,43 @@ test("column deletion preserves cards and only commits after moving them", async
   assert.deepEqual(operations, [
     ["BEGIN", undefined], ["UPDATE", ["Testing", "Draft"]], ["DELETE", [1]], ["COMMIT", undefined],
   ]);
+});
+
+test("reordering requires the current columns exactly once and preserves card data", async () => {
+  const client = stub(null, true, "admin");
+  const query = client.query;
+  const writes = [];
+  client.query = async (sql, values) => {
+    if (sql.includes("FOR UPDATE")) return { rows: [{ id: 7 }, { id: 2 }, { id: 5 }] };
+    if (sql.startsWith("SELECT")) return query(sql);
+    if (sql.startsWith("UPDATE cf_board_columns SET sort_order=")) writes.push(values[0]);
+    else assert.ok(["BEGIN", "ROLLBACK", "COMMIT"].includes(sql));
+    return { rows: [] };
+  };
+  const move = (order, previous = [7, 2, 5]) => boardRequest(client, account, false, {
+    action: "reorder_columns", previous, order,
+  });
+  assert.equal((await move([2, 5, 7], [2, 5, 7])).status, 409);
+  for (const order of [[2, 5], [5, 5, 2], [7, 2, 1], [7, 2, 5, 11]]) {
+    assert.equal((await move(order)).status, 400);
+  }
+  assert.equal((await move([2, 5, 7])).status, 200);
+  assert.deepEqual(writes, [[2, 5, 7]]);
+});
+
+test("column descriptions can be set and cleared, with older clients preserving them", async () => {
+  const client = stub(null, true, "admin");
+  const query = client.query;
+  const writes = [];
+  client.query = async (sql, values) => {
+    if (!sql.startsWith("UPDATE cf_board_columns")) return query(sql);
+    writes.push(values[2]);
+    return { rows: [{ id: 1 }] };
+  };
+  const edit = description => boardRequest(client, account, false, {
+    action: "edit_column", id: 1, version: 1, name: "Backlog", color: "#aca9bc", description,
+  });
+  for (const invalid of [true, "x".repeat(501)]) assert.equal((await edit(invalid)).status, 400);
+  for (const text of ["  New issues  ", "", undefined]) assert.equal((await edit(text)).status, 200);
+  assert.deepEqual(writes, ["New issues", "", null]);
 });

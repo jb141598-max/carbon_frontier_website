@@ -64,48 +64,85 @@ async function manage(client, state, body) {
   return json({ ok: true });
 }
 
-const columnActions = new Set(["add_column", "edit_column", "delete_column"]);
+const columnActions = new Set(["add_column", "edit_column", "delete_column", "reorder_columns"]);
 
-async function deleteColumn(client, body) {
+async function deleteColumn(client, body, rows) {
+  const source = rows.find(c => c.id === body.id);
+  if (!source || source.version !== body.version) return error("This column has changed. Reopen Columns.", 409);
+  if (rows.length === 1) return error("Keep at least one column on the board.");
+  const target = rows.find(c => c.id === body.destination && c.id !== source.id);
+  if (target) {
+    await client.query(
+      `UPDATE cf_cards SET status=$1,version=version+1,updated_at=NOW() WHERE status=$2`,
+      [target.name, source.name]
+    );
+  } else if ((await client.query("SELECT 1 FROM cf_cards WHERE status=$1 LIMIT 1", [source.name])).rows.length) {
+    return error("Choose another column for the cards before deleting this one.", 409);
+  }
+  await client.query("DELETE FROM cf_board_columns WHERE id=$1", [source.id]);
+  return json({ ok: true });
+}
+
+async function reorderColumns(client, { previous, order }, rows) {
+  const ids = rows.map(row => row.id);
+  if (!Array.isArray(previous) || !Array.isArray(order)) return error("Choose a column order.");
+  if (previous.length !== ids.length || previous.some((id, i) => id !== ids[i])) {
+    return error("The column order has changed. Refresh the board and try again.", 409);
+  }
+  const unique = new Set(order);
+  if (order.length !== ids.length || unique.size !== ids.length || !ids.every(id => unique.has(id))) {
+    return error("Include each column exactly once.");
+  }
+  // Only update positions. An open description editor remains valid after a move.
+  await client.query(
+    `UPDATE cf_board_columns SET sort_order=array_position($1::int[],id) WHERE id=ANY($1::int[])`,
+    [order]
+  );
+  return json({ ok: true });
+}
+
+async function changeLayout(client, body) {
   await client.query("BEGIN");
   let committed = false;
   try {
-    // Serialize deletions and keep new cards from entering the source during the move.
-    const { rows } = await client.query("SELECT id,name,version FROM cf_board_columns ORDER BY id FOR UPDATE");
-    const source = rows.find(c => c.id === body.id);
-    if (!source || source.version !== body.version) return error("This column has changed. Reopen Columns.", 409);
-    if (rows.length === 1) return error("Keep at least one column on the board.");
-    const target = rows.find(c => c.id === body.destination && c.id !== source.id);
-    if (target) {
-      await client.query(
-        `UPDATE cf_cards SET status=$1,version=version+1,updated_at=NOW() WHERE status=$2`,
-        [target.name, source.name]
-      );
-    } else if ((await client.query("SELECT 1 FROM cf_cards WHERE status=$1 LIMIT 1", [source.name])).rows.length) {
-      return error("Choose another column for the cards before deleting this one.", 409);
+    // Lock in ID order for both operations, then read the latest display order.
+    const { rows } = await client.query(
+      `SELECT * FROM (
+         SELECT id,name,version,sort_order FROM cf_board_columns ORDER BY id FOR UPDATE
+       ) AS locked ORDER BY sort_order NULLS LAST,id`
+    );
+    const response = body.action === "reorder_columns"
+      ? await reorderColumns(client, body, rows)
+      : await deleteColumn(client, body, rows);
+    if (response.ok) {
+      await client.query("COMMIT");
+      committed = true;
     }
-    await client.query("DELETE FROM cf_board_columns WHERE id=$1", [source.id]);
-    await client.query("COMMIT");
-    committed = true;
-    return json({ ok: true });
+    return response;
   } finally {
     if (!committed) await client.query("ROLLBACK");
   }
 }
 
 async function manageColumn(client, body) {
+  if (body.action === "reorder_columns") return changeLayout(client, body);
   if (body.action !== "add_column" && (!Number.isSafeInteger(body.id) || !Number.isSafeInteger(body.version))) {
     return error("Choose a current column.");
   }
-  if (body.action === "delete_column") return deleteColumn(client, body);
+  if (body.action === "delete_column") return changeLayout(client, body);
   const name = typeof body.name === "string" && body.name.trim().replace(/\s+/g, " ");
   if (!name || name.length > 40) return error("Use a column name between 1 and 40 characters.");
   if (typeof body.color !== "string" || !/^#[a-f0-9]{6}$/i.test(body.color)) return error("Choose a valid dot color.");
+  if (body.description !== undefined && (typeof body.description !== "string" || body.description.length > 500)) {
+    return error("Use up to 500 characters for the column description.");
+  }
+  const description = body.description?.trim();
   const result = body.action === "add_column"
-    ? await client.query("INSERT INTO cf_board_columns(name,color) VALUES ($1,$2) RETURNING id", [name, body.color])
+    ? await client.query("INSERT INTO cf_board_columns(name,color,description) VALUES ($1,$2,$3) RETURNING id", [name, body.color, description || ""])
     : await client.query(
-      `UPDATE cf_board_columns SET name=$1,color=$2,version=version+1 WHERE id=$3 AND version=$4 RETURNING id`,
-      [name, body.color, body.id, body.version]
+      `UPDATE cf_board_columns SET name=$1,color=$2,description=COALESCE($3,description),version=version+1
+       WHERE id=$4 AND version=$5 RETURNING id`,
+      [name, body.color, description ?? null, body.id, body.version]
     );
   return result.rows.length ? json({ ok: true }) : error("This column has changed. Reopen Columns.", 409);
 }
@@ -165,12 +202,12 @@ export async function boardRequest(client, account, profileOnly, body) {
   if (body) return mutateCard(client, body, members, profile.id);
   // Read the columns and their cards from a single consistent snapshot.
   const { rows } = await client.query(
-    `SELECT c.id,c.name,c.color,c.version,
+    `SELECT c.id,c.name,c.color,c.description,c.version,
        COALESCE(json_agg(k ORDER BY k.updated_at DESC,k.id DESC) FILTER (WHERE k.id IS NOT NULL),'[]') AS cards
      FROM cf_board_columns c LEFT JOIN cf_cards k ON k.status=c.name
-     GROUP BY c.id ORDER BY c.id`
+     GROUP BY c.id ORDER BY c.sort_order NULLS LAST,c.id`
   );
-  const columns = rows.map(({ id, name, color, version }) => ({ id, name, color, version }));
+  const columns = rows.map(({ cards, ...column }) => column);
   return json({ me: profile.id, manager, members, columns, cards: rows.flatMap(row => row.cards) });
 }
 
