@@ -1,3 +1,4 @@
+import { accountEmail, PRIMARY_EMAIL, SCHOOL_EMAIL } from "./_shared/account-email.mjs";
 import { usernameOf, usernameError, nameTaken } from "./_shared/profiles.mjs";
 import { getDatabase } from "@netlify/database";
 import {
@@ -259,8 +260,8 @@ async function startRegistration(client, body) {
   const existing = await client.query(
     `SELECT email, email_verified_at
      FROM wiki_accounts
-     WHERE email = $1`,
-    [email]
+     WHERE email IN ($1, $2) AND email_verified_at IS NOT NULL`,
+    [email, accountEmail(email)]
   );
   if (existing.rows[0]?.email_verified_at) {
     return { status: 409, error: "An account with this email already exists. Sign in instead." };
@@ -269,7 +270,7 @@ async function startRegistration(client, body) {
   const username = usernameOf(body.username);
   if (!username) return { status: 400, error: usernameError };
   const names = await client.query(
-    "SELECT 1 FROM cf_profiles WHERE lower(username)=lower($1) AND email<>$2", [username, email]
+    "SELECT 1 FROM cf_profiles WHERE lower(username)=lower($1) AND email<>$2", [username, accountEmail(email)]
   );
   if (names.rows.length) return { status: 409, error: nameTaken };
   const pendingPasswordHash = await hashPassword(password);
@@ -331,7 +332,7 @@ function createLoginResult(email) {
       ok: true,
       token,
       account: {
-        email,
+        email: accountEmail(email),
         name: "",
         picture: "",
         authMethod: "password",
@@ -376,7 +377,7 @@ async function finishRegistration(client, body) {
       `INSERT INTO cf_profiles (email, username, hide_email) VALUES ($1,$2,$3)
        ON CONFLICT (email) DO UPDATE SET username=EXCLUDED.username, hide_email=EXCLUDED.hide_email
        WHERE cf_profiles.username IS NULL OR lower(cf_profiles.username)=lower(EXCLUDED.username)
-       RETURNING username`, [email, row.pending_username, row.pending_hide_email]
+       RETURNING username`, [accountEmail(email), row.pending_username, row.pending_hide_email]
     );
     if (!result.rows.length) {
       await client.query("ROLLBACK");
@@ -393,23 +394,28 @@ async function finishRegistration(client, body) {
 }
 
 async function login(client, body) {
-  const email = normalizeEmail(body?.email);
+  const signInEmail = normalizeEmail(body?.email);
   const password = String(body?.password || "");
-  if (!isValidEmail(email) || !password) {
+  if (!isValidEmail(signInEmail) || !password) {
     return { status: 401, error: "Email or password is incorrect." };
   }
 
+  // Prefer the credential registered to the entered address. If only one of
+  // the linked addresses has a password, use that same login and lockout counter.
+  const alternate = signInEmail === PRIMARY_EMAIL ? SCHOOL_EMAIL : accountEmail(signInEmail);
   const result = await client.query(
     `SELECT email, password_hash, email_verified_at, failed_login_attempts, locked_until
      FROM wiki_accounts
-     WHERE email = $1`,
-    [email]
+     WHERE email IN ($1, $2) AND email_verified_at IS NOT NULL
+     ORDER BY (email = $1) DESC LIMIT 1`,
+    [signInEmail, alternate]
   );
   const account = result.rows[0];
   if (!account?.email_verified_at) {
     return { status: 401, error: "Email or password is incorrect." };
   }
 
+  const email = account.email;
   const lockedUntil = account.locked_until ? new Date(account.locked_until).getTime() : 0;
   if (lockedUntil > Date.now()) {
     return { status: 429, error: "Too many sign-in attempts. Try again in about 15 minutes." };

@@ -1,3 +1,4 @@
+import { accountEmail } from "./account-email.mjs";
 import { getDatabase } from "@netlify/database";
 import { displayName } from "./profiles.mjs";
 
@@ -12,7 +13,8 @@ export async function maskIdentities(payload, pool) {
       if (typeof value === "object") visit(value);
       if (typeof value !== "string" || !value.includes("@") ||
           !/(email|by|actor|author|author_?name)$/i.test(key)) continue;
-      const email = value.trim().toLowerCase();
+      const email = accountEmail(value);
+      if (email !== value.trim().toLowerCase()) obj[key] = email;
       if (!fields.has(email)) fields.set(email, []);
       fields.get(email).push([obj,key]);
     }

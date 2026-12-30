@@ -1,3 +1,4 @@
+import { PRIMARY_EMAIL, SCHOOL_EMAIL } from "./_shared/account-email.mjs";
 import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
@@ -97,10 +98,12 @@ async function handler(request) {
     );
     const assignedEmails = [...staffByEmail.keys()];
 
+    // Group before counting distinct pages, preserving the original audit records.
+    const statsParams = [range.start, range.end, SCHOOL_EMAIL, PRIMARY_EMAIL];
     const [revisionStatsResult, createdStatsResult, topPagesResult] = await Promise.all([
       client.query(
         `SELECT
-           author_email,
+           CASE WHEN author_email=$3 THEN $4::text ELSE author_email END AS author_email,
            (ARRAY_AGG(NULLIF(author_name, '') ORDER BY created_at DESC)
              FILTER (WHERE NULLIF(author_name, '') IS NOT NULL))[1] AS author_name,
            COUNT(*)::INTEGER AS edits,
@@ -110,17 +113,18 @@ async function handler(request) {
          WHERE created_at >= $1::DATE
            AND created_at < ($2::DATE + INTERVAL '1 day')
            AND author_email <> 'system'
-         GROUP BY author_email`,
-        [range.start, range.end]
+         GROUP BY 1`,
+        statsParams
       ),
       client.query(
-        `SELECT created_by_email, COUNT(*)::INTEGER AS pages_created
+        `SELECT CASE WHEN created_by_email=$3 THEN $4::text ELSE created_by_email END AS created_by_email,
+                COUNT(*)::INTEGER AS pages_created
          FROM wiki_pages
          WHERE created_at >= $1::DATE
            AND created_at < ($2::DATE + INTERVAL '1 day')
            AND created_by_email <> 'system'
-         GROUP BY created_by_email`,
-        [range.start, range.end]
+         GROUP BY 1`,
+        statsParams
       ),
       client.query(
         `SELECT
@@ -138,7 +142,7 @@ async function handler(request) {
          GROUP BY p.id, p.slug, p.title, p.is_deleted
          ORDER BY edits DESC, p.title ASC
          LIMIT 20`,
-        [range.start, range.end, scope, assignedEmails]
+        [range.start, range.end, scope, [...assignedEmails, SCHOOL_EMAIL]]
       ),
     ]);
 

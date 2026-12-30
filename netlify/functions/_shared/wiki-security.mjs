@@ -1,10 +1,8 @@
+import { accountEmail, PRIMARY_EMAIL } from "./account-email.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 
-export const DEFAULT_OWNER_ACCOUNTS = new Set([
-  "jb141598@gmail.com",
-  "jb14296@bullischarterschool.com",
-]);
+export const DEFAULT_OWNER_ACCOUNTS = new Set([PRIMARY_EMAIL]);
 export const STAFF_ROLES = new Set(["owner", "admin", "wiki_editor"]);
 export const ASSIGNABLE_ROLES = new Set(["admin", "wiki_editor"]);
 
@@ -93,7 +91,7 @@ export function verifyWikiSessionToken(token) {
   if (Number(payload.iat || 0) > now + 60) return null;
 
   return {
-    email,
+    email: accountEmail(email),
     name: "",
     picture: "",
     authMethod: "password",
@@ -132,7 +130,7 @@ export function getConfiguredOwnerAccounts() {
   const owners = new Set(DEFAULT_OWNER_ACCOUNTS);
   String(getEnvironmentValue("WIKI_OWNER_EMAILS"))
     .split(/[\s,;]+/)
-    .map(normalizeEmail)
+    .map(accountEmail)
     .filter(isValidEmail)
     .forEach((email) => owners.add(email));
   return owners;
@@ -169,7 +167,7 @@ export async function verifyGoogleRequest(request, { optional = false } = {}) {
     });
     const payload = ticket.getPayload();
     const email = normalizeEmail(payload?.email);
-    if (!email || payload?.email_verified === false) {
+    if (!isValidEmail(email) || payload?.email_verified !== true) {
       return {
         ok: false,
         status: 401,
@@ -180,7 +178,7 @@ export async function verifyGoogleRequest(request, { optional = false } = {}) {
     return {
       ok: true,
       account: {
-        email,
+        email: accountEmail(email),
         name: String(payload?.name || "").trim(),
         picture: String(payload?.picture || "").trim(),
         authMethod: "google",
@@ -231,7 +229,7 @@ function normalizeSettings(row) {
 function normalizeMembers(rows) {
   const membersByEmail = new Map();
   for (const row of rows || []) {
-    const email = normalizeEmail(row?.email);
+    const email = accountEmail(row?.email);
     const role = String(row?.role || "").trim().toLowerCase();
     if (!isValidEmail(email) || !STAFF_ROLES.has(role)) {
       continue;
@@ -308,12 +306,12 @@ export async function loadAccessState(client, { includeAudit = false } = {}) {
 }
 
 export function findRole(state, email) {
-  const normalizedEmail = normalizeEmail(email);
+  const normalizedEmail = accountEmail(email);
   return state.members.find((member) => member.email === normalizedEmail)?.role || null;
 }
 
 export function createViewer(state, account) {
-  const email = normalizeEmail(account?.email);
+  const email = accountEmail(account?.email);
   const role = findRole(state, email);
   const authenticated = Boolean(email);
   const isAssignedStaff = STAFF_ROLES.has(role);
