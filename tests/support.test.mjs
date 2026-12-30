@@ -13,6 +13,7 @@ test("support ingress rejects browser calls before accessing the database", asyn
 test("codes are stored as digests, consumed once and bound to the board member", async () => {
   let stored, linked;
   const client = { async query(sql, values) {
+    if (sql.includes("SELECT l.member_id")) return { rows:[] };
     if (sql.includes("INSERT INTO cf_support_codes")) {
       assert.match(sql, /5 minutes/);
       stored = values[1];
@@ -48,5 +49,34 @@ test("only new notifications for linked on-duty team members trigger push", asyn
   assert.equal(sent, 1);
   for (const moderators of [["0"], [13], Array(101).fill("1"), null]) {
     assert.equal((await receiveSupport(pool, { ...body, moderators }, push)).status,400);
+  }
+});
+test("Roblox reads its own link, refuses new pairing while linked and unlinks only the shown account", async () => {
+  const member = randomUUID();
+  let linked = true;
+  const pool = { async query(sql, values) {
+    assert.equal(values[0], "123");
+    if (sql.includes("DELETE FROM cf_support_links")) {
+      assert.match(sql, /moderator=\$1 AND member_id=\$2/);
+      assert.match(sql, /DELETE FROM cf_support_codes/);
+      if (values[1] === member) linked = false;
+      return {};
+    }
+    assert.match(sql, /WHERE l.moderator=\$1/);
+    return { rows: linked ? [{ member_id:member, username:"BoardUser", email:"private" }] : [] };
+  }};
+  const call = async (action, id) => (await receiveSupport(pool, { action, moderator:"123", member:id })).json();
+  const expected = { ok:true, linked:true, member, username:"BoardUser" };
+  assert.deepEqual(await call("status"), expected);
+  assert.deepEqual(await call("pair"), expected);
+  assert.deepEqual(await call("unlink", randomUUID()), expected);
+  assert.deepEqual(await call("unlink", member), { ok:true, linked:false });
+  assert.deepEqual(await call("status"), { ok:true, linked:false });
+  assert.deepEqual(await call("unlink", member), { ok:true, linked:false });
+});
+test("invalid moderator requests never touch the database", async () => {
+  for (const body of [{action:"status",moderator:1}, {action:"unlink",moderator:"123"},
+    {action:"unlink",moderator:"123",member:"invalid"}]) {
+    assert.equal((await receiveSupport(null, body)).status,400);
   }
 });
