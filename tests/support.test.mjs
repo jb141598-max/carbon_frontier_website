@@ -82,6 +82,48 @@ test("invalid moderator requests never touch the database", async () => {
   }
 });
 
+test("the board reads only the signed-in moderator’s open calls while on duty", async () => {
+  const member = randomUUID(), ticket = randomUUID();
+  let linked = false, queries = 0;
+  const db = { async query(sql, args) {
+    if (sql.includes("FROM cf_support_queue")) {
+      queries++;
+      assert.deepEqual(args,[member,"123"]);
+      assert.match(sql,/l.member_id=ANY\(q.audience\)/);
+      assert.match(sql,/NOT q.closed/);
+      assert.match(sql,/35 seconds/);
+      return { rows:[{ticket,issue:"Vehicle",age:8}] };
+    }
+    assert.equal(args[0],member);
+    return {rows:linked ? [{moderator:"123", duty_until:args[1] || 0}] : []};
+  }};
+  const request = async body => (await linkSupport(db,member,{...body,moderator:"999",member:randomUUID()})).json();
+  assert.deepEqual(await request({action:"support_duty",onDuty:true}),{linked:false});
+  linked = true;
+  assert.equal((await request({action:"support_menu"})).remaining,0);
+  assert.equal(queries,0);
+  const result = await request({action:"support_duty",onDuty:true});
+  assert.ok(result.remaining>7190 && result.remaining<=7200);
+  assert.deepEqual(result.calls,[{ticket,issue:"Vehicle or AI driver stuck",age:8}]);
+  assert.equal((await request({action:"support_duty",onDuty:false})).remaining,0);
+  assert.equal(queries,1);
+});
+
+test("closed tickets ignore delayed heartbeats and invalid shifts are rejected", async () => {
+  const ticket = randomUUID();
+  const db = { async query(sql,args) {
+    assert.match(sql,/WHERE NOT cf_support_queue.closed/);
+    assert.equal(args[0],ticket);
+    return { rows:[] };
+  }};
+  const msg = {action:"notify",ticket,created:Math.floor(Date.now()/1000),issue:"Factory",moderators:["123"]};
+  assert.equal((await receiveSupport(db,msg,assert.fail)).status,200);
+  for (const body of [{...msg,issue:"private text"},{...msg,created:0},{action:"close",ticket:""},
+    {action:"shift",moderator:"123",untilTime:Date.now(),write:true}]) {
+    assert.equal((await receiveSupport(null,body)).status,400);
+  }
+});
+
 test("support tests use only the current link and never create a call or inbox item", async () => {
   const member = randomUUID();
   const body = { action:"test", moderator:"123", member, moderators:["999"], endpoint:"ignored" };

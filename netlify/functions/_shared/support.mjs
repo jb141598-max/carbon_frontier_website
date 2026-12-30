@@ -10,7 +10,43 @@ const eligible = `p.username IS NOT NULL AND
   (p.board_role IS NOT NULL OR EXISTS (SELECT 1 FROM wiki_members w
     WHERE w.email=p.email AND w.role IN ('owner','admin','wiki_editor')))`;
 
-export async function linkSupport(client, member, { action, code }) {
+const issues = new Map([
+  ["Vehicle","Vehicle or AI driver stuck"], ["Factory","Factory or machine issue"],
+  ["Progress","Missing items or progress"], ["Conduct","Player misconduct"], ["Other","Other technical issue"]
+]);
+const now = () => Math.floor(Date.now()/1000);
+const shift = 2 * 60 * 60;
+
+async function supportMenu(client, member, { action, onDuty }) {
+  if (action === "support_duty" && typeof onDuty !== "boolean") return json({ error:"Choose a duty status." },400);
+  const { rows:[link] } = action === "support_duty"
+    ? await client.query("UPDATE cf_support_links SET duty_until=$2 WHERE member_id=$1 RETURNING duty_until,moderator",
+        [member, onDuty ? now()+shift : 0])
+    : await client.query("SELECT duty_until,moderator FROM cf_support_links WHERE member_id=$1", [member]);
+  if (!link) return json({ linked:false });
+  if (action === "support_test") {
+    const { test, accepted } = await testAlerts(client, { moderator:link.moderator, member }, sendPush);
+    return json({ linked:test !== "changed", test, accepted });
+  }
+  const remaining = Math.max(0, Number(link.duty_until)-now());
+  const result = { linked:true, remaining, calls:[] };
+  if (remaining) {
+    // A live lease and a game-authorized notification are both required.
+    const { rows } = await client.query(
+      `SELECT q.ticket,q.issue,EXTRACT(EPOCH FROM NOW()-q.started_at)::int AS age
+       FROM cf_support_queue q JOIN cf_notifications n ON n.support_id=q.ticket
+       JOIN cf_support_links l ON l.member_id=n.recipient
+       WHERE n.recipient=$1 AND l.moderator=$2 AND l.member_id=ANY(q.audience) AND l.duty_until>EXTRACT(EPOCH FROM NOW())
+         AND NOT q.closed AND q.issue IS NOT NULL AND q.refreshed_at>NOW()-INTERVAL '35 seconds'
+         AND q.started_at>NOW()-INTERVAL '15 minutes' ORDER BY q.started_at LIMIT 100`, [member,link.moderator]);
+    result.calls = rows.map(row => ({ ticket:row.ticket, issue:issues.get(row.issue), age:Math.max(0,row.age) }));
+  }
+  return json(result);
+}
+
+export async function linkSupport(client, member, body) {
+  const { action, code } = body;
+  if (["support_menu","support_duty","support_test"].includes(action)) return supportMenu(client, member, body);
   if (action === "support_unlink") {
     await client.query(
       `WITH removed AS (DELETE FROM cf_support_links WHERE member_id=$1 RETURNING moderator)
@@ -37,7 +73,7 @@ export async function linkSupport(client, member, { action, code }) {
     await client.query("DELETE FROM cf_support_links WHERE moderator=$1", [rows[0].moderator]);
     await client.query(
       `INSERT INTO cf_support_links(member_id,moderator) VALUES ($1,$2)
-       ON CONFLICT (member_id) DO UPDATE SET moderator=EXCLUDED.moderator`, [member, rows[0].moderator]);
+       ON CONFLICT (member_id) DO UPDATE SET moderator=EXCLUDED.moderator,duty_until=NULL`, [member, rows[0].moderator]);
     await client.query("COMMIT");
     return json({ linked: true });
   } catch (error) {
@@ -86,6 +122,35 @@ async function testAlerts(pool, { moderator, member }, send) {
 }
 
 export async function receiveSupport(pool, body, push, send = sendPush) {
+  if (body?.action === "revoke" && validId(body.moderator)) {
+    await pool.query(`WITH removed AS (DELETE FROM cf_support_links WHERE moderator=$1)
+      DELETE FROM cf_support_codes WHERE moderator=$1`, [body.moderator]);
+    return json({ok:true});
+  }
+  if (body?.action === "shift" && validId(body.moderator) && typeof body.write === "boolean" &&
+      Number.isSafeInteger(body.untilTime) && body.untilTime>=0 && body.untilTime<=now()+shift+30) {
+    const { rows } = await pool.query(
+      `UPDATE cf_support_links SET duty_until=$2 WHERE moderator=$1 AND ($3 OR duty_until IS NULL)
+       RETURNING duty_until`, [body.moderator,body.untilTime,body.write]);
+    const link = rows[0] || (await pool.query("SELECT duty_until FROM cf_support_links WHERE moderator=$1", [body.moderator])).rows[0];
+    return json({ ok:true, untilTime:link ? Number(link.duty_until) : body.untilTime });
+  }
+  if (body?.action === "shifts") {
+    const { rows } = await pool.query(
+      `SELECT l.moderator,l.duty_until FROM cf_support_links l JOIN cf_profiles p ON p.id=l.member_id
+       WHERE l.duty_until IS NOT NULL AND ${eligible}`);
+    return json({ok:true, shifts:rows.map(r => ({ moderator:r.moderator, untilTime:Number(r.duty_until) }))});
+  }
+  if (body?.action === "close" && validMember(body.ticket)) {
+    // Keep a tombstone so a delayed heartbeat cannot revive a canceled request.
+    await pool.query(`INSERT INTO cf_support_queue(ticket,started_at,closed) VALUES ($1,NOW(),TRUE)
+      ON CONFLICT(ticket) DO UPDATE SET closed=TRUE,refreshed_at=NOW()`, [body.ticket]);
+    return json({ok:true});
+  }
+  if (body?.action === "pause" && validMember(body.ticket)) {
+    await pool.query("UPDATE cf_support_queue SET issue=NULL WHERE ticket=$1", [body.ticket]);
+    return json({ok:true});
+  }
   if (body?.action === "status" && validId(body.moderator)) {
     return json(await moderatorLink(pool, body.moderator));
   }
@@ -115,11 +180,24 @@ export async function receiveSupport(pool, body, push, send = sendPush) {
       !Array.isArray(body.moderators) || body.moderators.length > 100 || !body.moderators.every(validId)) {
     return json({ error: "Invalid support event" }, 400);
   }
+  if (body.issue !== undefined) {
+    if (!issues.has(body.issue) || !Number.isSafeInteger(body.created) ||
+        body.created>now()+30 || body.created<=now()-900) return json({error:"Invalid call"},400);
+    const live = await pool.query(
+      `WITH stale AS (DELETE FROM cf_support_queue WHERE refreshed_at<NOW()-INTERVAL '20 minutes')
+       INSERT INTO cf_support_queue(ticket,issue,started_at,audience)
+       VALUES ($1,$2,to_timestamp($3),ARRAY(SELECT member_id FROM cf_support_links WHERE moderator=ANY($4::text[])))
+       ON CONFLICT(ticket) DO UPDATE SET issue=EXCLUDED.issue,refreshed_at=NOW(),audience=EXCLUDED.audience
+       WHERE NOT cf_support_queue.closed RETURNING ticket`, [body.ticket,body.issue,body.created,body.moderators]);
+    if (!live.rows.length) return json({ok:true});
+  }
   const { rows } = await pool.query(
     `INSERT INTO cf_notifications(recipient,support_id,kind,detail)
      SELECT p.id,$2::uuid,'support','New moderator call'
      FROM cf_support_links l JOIN cf_profiles p ON p.id=l.member_id
      WHERE l.moderator=ANY($1::text[]) AND ${eligible}
+       AND (l.duty_until IS NULL OR l.duty_until>EXTRACT(EPOCH FROM NOW()))
+       AND NOT EXISTS (SELECT 1 FROM cf_support_queue WHERE ticket=$2::uuid AND closed)
      ON CONFLICT DO NOTHING RETURNING id`, [body.moderators, body.ticket]);
   if (rows.length) await push(pool, rows.map(row => row.id));
   return json({ ok: true });

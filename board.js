@@ -67,8 +67,10 @@
       main.hidden = false;
       if (!previous) {
         readVolume();
+        readSupportSound();
         lastNotice = next.latest || 0;
-      } else chimeForNotice(next.latest);
+      } else chimeForNotice(next.latest, next.latest === next.support);
+      $("support-open").hidden = !next.linked;
       setUnread(next.unread);
       if (changed) {
         if (optionsChanged) updateFilter(previous);
@@ -229,9 +231,10 @@
     } catch { hint.textContent = "Allow sound for this site, then try Preview."; }
   };
 
-  function chimeForNotice(id) {
+  function chimeForNotice(id, isSupport) {
     if (!board || !Number.isSafeInteger(id) || id <= lastNotice) return;
     lastNotice = id;
+    if (isSupport && supportMuted) return;
     chimeOnce(id, false);
   }
   function chimeOnce(id, test) {
@@ -255,7 +258,10 @@
     const data = event.data;
     if (!board || data?.type !== "cf-board-push") return;
     if (data.kind === "test") {
-      if (data.supportTest && data.testId) return chimeOnce(data.testId, true);
+      if (data.supportTest && data.testId) {
+        if (!supportMuted) chimeOnce(data.testId, true);
+        return;
+      }
       if (!pendingTest || data.testId !== pendingTest) return;
       clearTimeout(testTimer);
       pendingTest = null;
@@ -263,7 +269,8 @@
       pushStatus.textContent = data.shown ? "Test received on this device." :
         "Test received, but the browser couldn’t show a banner. Check notification permissions.";
     } else {
-      chimeForNotice(data.notice);
+      chimeForNotice(data.notice, data.kind === "support");
+      if (data.kind === "support") pollCalls();
       sync();
     }
   });
@@ -295,6 +302,9 @@
     if (Number.isSafeInteger(id) && id > 0) {
       showCard(id);
       if (notice) markRead(notice);
+    } else if (query.has("support")) {
+      openSupport();
+      if (notice) markRead(notice);
     } else if (query.has("inbox")) $("alerts").click();
   }
   async function markRead(id, all = false) {
@@ -316,41 +326,135 @@
       $("mark-all").onclick = () => markRead(data.items[0].id, true);
       const items = data.items.map(item => {
         const row = button("", "inbox-item", () => {
-          if (item.kind !== "support") showCard(item.card_id);
+          if (item.kind === "support") openSupport();
+          else showCard(item.card_id);
           if (!item.is_read) markRead(item.id);
         });
         row.classList.toggle("unread", !item.is_read);
         const stamp = new Date(item.created_at).toLocaleString(undefined, { dateStyle:"medium", timeStyle:"short" });
-        row.append(node("small", item.detail + " · " + stamp), node("span", item.kind === "support" ? "Check Support calls in the Roblox main menu for availability." : "#" + item.card_id + " " + item.title));
+        row.append(node("small", item.detail + " · " + stamp), node("span", item.kind === "support" ? "View support calls" : "#" + item.card_id + " " + item.title));
         return row;
       });
       $("inbox-list").replaceChildren(...(items.length ? items : [node("small","No notifications yet.")]));
     } catch (err) { inboxError.textContent = err.message; }
   }
-  let linkSequence = 0;
-  async function supportLink(action) {
-    const seq = ++linkSequence;
-    const form = $("support-link"), unlink = $("support-unlink"), code = $("support-code");
-    const status = $("support-status");
-    const value = code.value.trim();
-    code.value = "";
-    unlink.disabled = form.querySelector("button").disabled = true;
-    status.textContent = "Checking…";
+  const support = $("support-menu"), supportStatus = $("support-status");
+  const supportMuteKey = () => "cf-support-muted-" + board.me;
+  let supportBusy = false, onDuty = false, supportMuted = false;
+  function readSupportSound() {
+    try { supportMuted = localStorage.getItem(supportMuteKey()) === "yes"; } catch {}
+    $("support-sound").textContent = supportMuted ? "Sound off" : "Sound on";
+    $("support-sound").setAttribute("aria-pressed", String(!supportMuted));
+  }
+  $("support-sound").onclick = () => {
+    supportMuted = !supportMuted;
+    try { localStorage.setItem(supportMuteKey(), supportMuted ? "yes" : "no"); } catch {}
+    readSupportSound();
+    if (!supportMuted) {
+      if (Number(volume.value)) { unlockAudio(); strike(); }
+      else supportStatus.textContent = "Raise the board chime volume in Notification settings to hear calls.";
+    }
+  };
+  window.addEventListener("storage", event => {
+    if (board && event.key === supportMuteKey()) readSupportSound();
+  });
+  function renderCalls(data) {
+    $("support-open").hidden = $("support-linked").hidden = !data.linked;
+    $("support-link").hidden = Boolean(data.linked);
+    const list = $("call-list");
+    if (!data.linked) { list.replaceChildren(); return; }
+    $("linked-account").textContent = "Alerts linked to " + name(member(board.me)) + " · Tests go to your registered devices.";
+    onDuty = data.remaining > 0;
+    $("support-duty").textContent = onDuty ? "Go off duty" : "Go on duty";
+    $("shift-state").classList.toggle("active",onDuty);
+    $("shift-state").textContent = onDuty ? "On duty" : "Off duty";
+    $("shift-time").textContent = onDuty
+      ? Math.ceil(data.remaining / 60) + " min left · " + data.calls.length + " waiting"
+      : "Shifts last two hours, even if you leave.";
+    if (!data.calls.length) {
+      list.replaceChildren(node("small", onDuty ? "No calls waiting. New requests appear here automatically."
+        : "Go on duty to see requests and receive alerts."));
+      return;
+    }
+    // Keep focused links in place as the wait times update.
+    const rows = new Map([...list.children].map(row => [row.dataset.ticket, row]));
+    data.calls.forEach(({ticket, issue, age}, index) => {
+      let row = rows.get(ticket);
+      if (!row) {
+        row = node("div",null,"bar");
+        row.dataset.ticket = ticket;
+        const details = node("div"), link = node("a","Open in Roblox ↗","primary");
+        details.append(node("strong",issue),node("small"));
+        link.href = "https://www.roblox.com/games/start?placeId=81191898958807&launchData=" + encodeURIComponent("cf-support-" + ticket);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        row.append(details,link);
+      }
+      row.querySelector("small").textContent = Math.floor(age/60) + "m " + String(age%60).padStart(2,"0") + "s waiting · Accept in game";
+      if (list.children[index] !== row) list.insertBefore(row,list.children[index] || null);
+      rows.delete(ticket);
+    });
+    rows.forEach(row => row.remove());
+  }
+  const testResults = {
+    sent:"Test sent. Check your registered devices.", partial:"Some devices missed the test. Check notification settings.",
+    disabled:"Turn on notifications in Notification settings first.", cooldown:"Wait 10 seconds between tests.",
+    changed:"The linked account changed. Check your link.", ineligible:"Check your account’s board access."
+  };
+  async function supportRequest(action = "support_menu", silent = false) {
+    if (!board || supportBusy || !support.open) return;
+    supportBusy = true;
+    const input = $("support-code"), code = input.value.trim();
+    const controls = support.querySelectorAll("button:not(.close):not(#support-settings):not(#support-sound)");
+    if (!silent) {
+      controls.forEach(button => button.disabled = true);
+      supportStatus.textContent = action === "support_test" ? "Sending test…" : "Checking…";
+    }
     try {
-      const data = await api({ action, code: action === "support_link" ? value : undefined });
-      if (seq !== linkSequence) return;
-      form.hidden = data.linked;
-      unlink.hidden = !data.linked;
-      status.textContent = data.linked ? "Linked. Go on duty in Roblox to receive calls for two hours." : "No moderator linked.";
+      let data = await api({ action, code:action === "support_link" ? code : undefined,
+        onDuty:action === "support_duty" ? !onDuty : undefined });
+      if (action === "support_link") {
+        input.value = "";
+        data = await api({action:"support_menu"});
+      }
+      if (!board || !support.open) return;
+      if (action === "support_test") {
+        supportStatus.textContent = testResults[data.test] || "Couldn’t send the test. Try again shortly.";
+        if (data.linked) return;
+      } else if (!silent || supportStatus.dataset.stale) supportStatus.textContent = "";
+      delete supportStatus.dataset.stale;
+      renderCalls(data);
     } catch (err) {
-      if (seq === linkSequence) status.textContent = err.message;
+      supportStatus.textContent = err.message;
+      if (silent || action === "support_menu") {
+        supportStatus.dataset.stale = "1";
+        $("support-linked").hidden = true;
+      }
     } finally {
-      if (seq === linkSequence) unlink.disabled = form.querySelector("button").disabled = false;
+      supportBusy = false;
+      controls.forEach(button => button.disabled = false);
     }
   }
-  $("support-link").onsubmit = event => { event.preventDefault(); supportLink("support_link"); };
-  $("support-unlink").onclick = () => supportLink("support_unlink");
-  prefs.onchange = () => { $("preferences-status").textContent = ""; };
+  function openSupport() {
+    inbox.close();
+    support.showModal();
+    readSupportSound();
+    supportRequest();
+  }
+  $("support-open").onclick = $("support-manage").onclick = openSupport;
+  $("support-settings").onclick = () => { support.close(); $("alerts").click(); };
+  $("support-link").onsubmit = event => { event.preventDefault(); supportRequest("support_link"); };
+  $("support-unlink").onclick = () => supportRequest("support_unlink");
+  $("support-test").onclick = () => supportRequest("support_test");
+  $("support-duty").onclick = () => supportRequest("support_duty");
+  support.addEventListener("close", () => {
+    $("support-code").value = "";
+    $("support-linked").hidden = $("support-link").hidden = true;
+    $("call-list").replaceChildren();
+  });
+  const pollCalls = () => { if (support.open && !document.hidden) supportRequest("support_menu",true); };
+  setInterval(pollCalls,10000);
+  document.addEventListener("visibilitychange",pollCalls);
   prefs.onsubmit = async event => {
     event.preventDefault();
     inboxError.textContent = "";
@@ -446,7 +550,6 @@
     $("inbox-list").replaceChildren(node("small", "Loading…"));
     $("mark-all").disabled = prefs.querySelector("button").disabled = true;
     inbox.showModal();
-    supportLink("support_status");
     loadInbox(true);
     preparePush();
   };

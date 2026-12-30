@@ -391,7 +391,7 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   });
   if (!canBoard) return error("This board is restricted to the Carbon Frontier team.", 403);
   if (!profile?.username) return error("Choose a username in Menu to start using the board.", 409);
-  if (["support_link", "support_unlink", "support_status"].includes(body?.action)) {
+  if (["support_link", "support_unlink", "support_status", "support_menu", "support_duty", "support_test"].includes(body?.action)) {
     return linkSupport(client, profile.id, body);
   }
   if (pairingActions.has(body?.action)) return pairing(client, viewer, body);
@@ -417,10 +417,12 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   if (body?.action === "label_member") return labelMember(client, body, members, options, alerts);
   if (body) return mutateCard(client, body, members, profile.id, options, pending);
   const { columns, cards } = await boardCards(client);
-  const { unread, latest } = (await client.query(
-    "SELECT count(*)::int AS unread,max(id) AS latest FROM cf_notifications WHERE recipient=$1 AND NOT is_read", [profile.id]
+  const { unread, latest, support, linked } = (await client.query(
+    `SELECT count(*)::int AS unread,max(id) AS latest,max(id) FILTER (WHERE kind='support') AS support,
+       EXISTS(SELECT 1 FROM cf_support_links WHERE member_id=$1) AS linked
+       FROM cf_notifications WHERE recipient=$1 AND NOT is_read`, [profile.id]
   )).rows[0];
-  return json({ me: profile.id, unread, latest, manager, owner: viewer.canManageAdmins, members, options, columns, cards });
+  return json({ me: profile.id, unread, latest, support, linked, manager, owner: viewer.canManageAdmins, members, options, columns, cards });
 }
 
 async function boardCards(client) {

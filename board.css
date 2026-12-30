@@ -200,5 +200,21 @@ legend {font-size:14px;color:#dedde6;font-weight:700;padding:0 5px}
 #codex-disconnect {color:#ff9da7}
 #support-link {display:grid;gap:10px;padding-top:10px}
 #support-link input {display:block;width:100%;margin-top:6px;letter-spacing:.08em}
-#support-unlink,#support-status {margin-top:10px}
-#support-status {display:block}
+#support-menu {width:min(650px,94vw)}
+#support-menu .bar {flex-wrap:wrap;justify-content:space-between}
+#support-menu small {display:block;line-height:1.55}
+#support-menu .shift-row {margin:22px 0 14px}
+#shift-state::before {content:"";display:inline-block;width:9px;height:9px;background:#878592;border-radius:50%;margin-right:8px}
+#shift-state.active::before {background:#5fdea7;box-shadow:0 0 10px #5fdea755}
+#shift-time {margin-top:3px}
+#call-list {border:1px solid var(--line);border-radius:12px;background:#121216;overflow:auto;max-height:40vh}
+#call-list>small {text-align:center;padding:40px 20px}
+#call-list .bar {padding:16px}
+#call-list .bar+.bar {border-top:1px solid var(--line)}
+#call-list a {padding:8px 12px;border-radius:8px;font-size:14px;text-decoration:none;font-weight:bold}
+#support-menu .support-controls {justify-content:flex-start;margin:18px 0 12px}
+.support-controls button,#support-settings,#support-manage {padding:8px 11px;font-size:14px}
+#support-unlink {margin-left:auto;color:#ffabb0}
+#support-status {color:#ffd093;font-size:14px;margin:12px 0}
+#support-settings,#support-manage {background:transparent;color:#dad9e0}
+#support-manage {margin-bottom:12px;width:100%}

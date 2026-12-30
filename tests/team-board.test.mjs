@@ -14,7 +14,7 @@ function stub(role, staff = false, wikiRole = "wiki_editor") {
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [] };
       if (sql.includes("FROM wiki_settings")) return { rows: [{ visibility: "public", editing_mode: "open" }] };
       if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: wikiRole }] : [] };
-      if (sql.includes("AS unread,max(id) AS latest FROM cf_notifications")) return { rows: [{ unread: 0 }] };
+      if (sql.includes("AS unread,max(id) AS latest") && sql.includes("FROM cf_notifications")) return { rows: [{ unread: 0, linked:false }] };
       if (sql.includes("FROM cf_profiles")) return { rows: [member] };
       if (sql.includes("FROM cf_board_options")) return { rows: [
         { id: 1, kind: "team", name: "PC" }, { id: 2, kind: "team", name: "Mobile" },

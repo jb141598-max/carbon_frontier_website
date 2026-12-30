@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=11">
+  <link rel="stylesheet" href="/board.css?v=12">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=13"></script>
+  <script defer src="/board.js?v=14"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -47,6 +47,7 @@
         <h1>Team board</h1>
       </div>
       <div class="bar">
+        <button type="button" id="support-open" hidden>Support calls</button>
         <button type="button" id="alerts" aria-label="Notifications" title="Notifications">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21a3 3 0 0 0 4 0M12 2v1"/>
@@ -128,6 +129,30 @@
       </section>
     </div>
   </template>
+  <dialog id="support-menu" aria-labelledby="support-title">
+    <div class="bar"><h2 id="support-title">Support calls</h2><button class="close" type="button" aria-label="Close">×</button></div>
+    <form id="support-link" hidden>
+      <small>In Roblox, open Support calls and select Link alerts. Enter your private code within five minutes.</small>
+      <label>Private code <input id="support-code" autocomplete="off" maxlength="12" required placeholder="12 characters"></label>
+      <button class="primary">Link alerts</button>
+    </form>
+    <div id="support-linked" hidden>
+      <div class="bar shift-row">
+        <div><strong id="shift-state"></strong><small id="shift-time"></small></div>
+        <button id="support-duty" class="primary" type="button">Go on duty</button>
+      </div>
+      <div id="call-list"></div>
+      <div class="bar support-controls">
+        <button id="support-test" type="button">Test notification</button>
+        <button id="support-sound" type="button">Sound on</button>
+        <button id="support-unlink" type="button">Unlink alerts</button>
+      </div>
+      <small id="linked-account"></small>
+      <small>Keep the board open for the CF chime. Your device handles alerts when it’s closed.</small>
+    </div>
+    <p id="support-status" role="status"></p>
+    <button id="support-settings" type="button">Notification settings</button>
+  </dialog>
   <dialog id="inbox" aria-labelledby="inbox-title">
     <div class="bar"><h2 id="inbox-title">Notifications</h2><button class="close" type="button" aria-label="Close">×</button></div>
     <div class="push-panel">
@@ -140,16 +165,7 @@
         <button id="chime-preview" type="button">Preview</button>
         <small id="chime-hint" role="status">Plays when the board is open. Set to zero to mute.</small>
       </div>
-      <details>
-        <summary>Moderator calls</summary>
-        <form id="support-link">
-          <small>In the Roblox main menu, open Support calls and choose Link alerts. Enter the code here, enable notifications on this device and go on duty in Roblox.</small>
-          <label>Private code <input id="support-code" autocomplete="off" maxlength="12" required placeholder="12 characters"></label>
-          <button class="primary">Link alerts</button>
-        </form>
-        <button id="support-unlink" type="button" hidden>Unlink moderator alerts</button>
-        <small id="support-status" role="status"></small>
-      </details>
+      <button type="button" id="support-manage">Support calls</button>
       <details>
         <summary>Notification preferences</summary>
         <form id="preferences">

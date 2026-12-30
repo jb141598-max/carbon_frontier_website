@@ -109,12 +109,20 @@ test("a test push displays its own fixed message and opens the inbox without a c
   handlers.push({ data:{ json:()=>({kind:"test",card:12,notice:23}) }, waitUntil });
   await task;
   assert.match(message.body, /^Test successful!/);
+  handlers.notificationclick({ notification:{...message,close(){}}, waitUntil });
+  await task;
+  assert.equal(opened,"https://carbonfrontier.net/board?inbox=1");
   handlers.push({ data:{ json:()=>({kind:"test",supportTest:true}) }, waitUntil });
   await task;
   assert.match(message.body, /^Moderator test received/);
   handlers.notificationclick({ notification:{...message,close(){}}, waitUntil });
   await task;
-  assert.equal(opened,"https://carbonfrontier.net/board?inbox=1");
+  assert.equal(opened,"https://carbonfrontier.net/board?support=1");
+  handlers.push({ data:{ json:()=>({kind:"support",notice:42}) }, waitUntil });
+  await task;
+  handlers.notificationclick({ notification:{...message,close(){}}, waitUntil });
+  await task;
+  assert.equal(opened,"https://carbonfrontier.net/board?support=1&notice=42");
 });
 
 test("test and assignment pushes request sound and signal only open board tabs", async () => {
