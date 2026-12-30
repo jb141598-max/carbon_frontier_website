@@ -86,6 +86,10 @@ test("the board reads only the signed-in moderator’s open calls while on duty"
   const member = randomUUID(), ticket = randomUUID();
   let linked = false, queries = 0;
   const db = { async query(sql, args) {
+    if (sql.includes("INSERT INTO cf_moderator_audit")) {
+      assert.equal(JSON.parse(args[0])[0].actor,"123");
+      return { rows:[] };
+    }
     if (sql.includes("FROM cf_support_queue")) {
       queries++;
       assert.deepEqual(args,[member,"123"]);

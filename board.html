@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=12">
+  <link rel="stylesheet" href="/board.css?v=13">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=16"></script>
+  <script defer src="/board.js?v=17"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -47,6 +47,7 @@
         <h1>Team board</h1>
       </div>
       <div class="bar">
+        <button type="button" id="audit-open" hidden>Audit logs</button>
         <button type="button" id="support-open" hidden>Support calls</button>
         <button type="button" id="alerts" aria-label="Notifications" title="Notifications">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -129,6 +130,25 @@
       </section>
     </div>
   </template>
+  <dialog id="audit-log" aria-labelledby="audit-title">
+    <div class="bar"><h2 id="audit-title">Moderator audit</h2><span class="audit-owner">Owner only</span>
+      <button class="close" type="button" aria-label="Close audit logs">×</button></div>
+    <form id="audit-filters">
+      <label>Search<input type="search" id="audit-query" maxlength="100" placeholder="Player, command, call or session"></label>
+      <label>Activity<select id="audit-kind">
+        <option value="all">All activity</option><option value="command">Commands</option>
+        <option value="money">Money</option><option value="lp">LP</option><option value="chat">Chat</option>
+        <option value="support">Support calls</option><option value="session">Sessions</option><option value="staff">Staff changes</option>
+      </select></label>
+      <label>Period<select id="audit-days"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option>
+        <option value="30" selected>Last 30 days</option></select></label>
+      <button type="submit" class="primary">Refresh</button>
+    </form>
+    <div class="bar audit-summary"><small id="audit-status" role="status"></small><button id="audit-clear" type="button">Reset filters</button></div>
+    <div id="audit-entries" tabindex="0" aria-label="Audit events"></div>
+    <button id="audit-more" type="button" hidden>Load older activity</button>
+    <small>Times are local. “Ran” means the command returned without a script error. Expand an event for IDs and related activity.</small>
+  </dialog>
   <dialog id="support-menu" aria-labelledby="support-title">
     <div class="bar"><h2 id="support-title">Support calls</h2><button class="close" type="button" aria-label="Close">×</button></div>
     <form id="support-link" hidden>

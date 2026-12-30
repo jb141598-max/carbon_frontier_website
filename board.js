@@ -71,6 +71,8 @@
         lastNotice = next.latest || 0;
       } else chimeForNotice(next.latest, next.latest === next.support);
       $("support-open").hidden = !next.linked;
+      $("audit-open").hidden = !next.owner;
+      if (!next.owner && audit.open) audit.close();
       setUnread(next.unread);
       if (changed) {
         if (optionsChanged) updateFilter(previous);
@@ -350,6 +352,80 @@
       $("inbox-list").replaceChildren(...(items.length ? items : [node("small","No notifications yet.")]));
     } catch (err) { inboxError.textContent = err.message; }
   }
+  const audit=$("audit-log"), entries=$("audit-entries"), more=$("audit-more");
+  const auditStatus=$("audit-status"), query=$("audit-query"), kind=$("audit-kind"), days=$("audit-days");
+  const formatBalance=new Intl.NumberFormat(undefined,{maximumFractionDigits:6});
+  let auditSequence=0, cursor=null, filters;
+  function auditRow(e) {
+    const row=node("details"), summary=node("summary"), copy=node("div",null,"audit-copy");
+    const date=new Date(e.at), time=node("time",date.toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit"}));
+    time.dateTime=date.toISOString();
+    const who=e.name ? "@"+e.name : "User "+e.actor;
+    const target=e.targetName ? "@"+e.targetName : e.target;
+    const action=e.kind==="command" ? ";"+e.action : e.action;
+    const title=[who,action,e.amount ?? e.argument].filter(x=>x!=null).join(" ");
+    copy.append(node("strong",title+(target ? " → "+target : "")));
+    const state=e.state[0].toUpperCase()+e.state.slice(1);
+    const meta=node("small",[e.role,e.issue,e.channel,state,e.chatReady===undefined ? "" : e.chatReady ? "Chat available" : "Chat unavailable"].filter(Boolean).join(" · "));
+    if (["failed","denied","invalid","unavailable"].includes(e.state)) meta.className="audit-problem";
+    copy.append(meta);
+    if (e.message) copy.append(node("p",e.message));
+    for (const field of ["money","lp"]) {
+      const start=e[field+"Before"], end=e[field+"After"];
+      if (start==null || end==null) continue;
+      const delta=end-start, fmt=n=>formatBalance.format(n);
+      copy.append(node("p",(field==="money"?"Money  ":"LP  ")+fmt(start)+" → "+fmt(end)+
+        " ("+(delta>0?"+":"")+fmt(delta)+")","audit-"+field));
+    }
+    summary.append(time,node("span",e.kind,"audit-kind "+e.kind),copy);
+    const extra=node("div",null,"audit-extra");
+    for (const [label,id] of [["Actor",e.actor],["Target",e.target],["World owner",e.owner],["Place",e.place],["Session",e.session],["Call",e.ticket]]) {
+      if (id) extra.append(node("small",label+" · "+id));
+    }
+    for (const [label,id] of [["Same actor","actor:"+e.actor],["Same call",e.ticket],["Same session",e.session]]) {
+      if (id) extra.append(button(label,"",()=>{query.value=id;kind.value="all";loadAudit();}));
+    }
+    row.append(summary,extra);
+    return row;
+  }
+  async function loadAudit(older=false) {
+    if (!audit.open || !board?.owner || (older && !cursor)) return;
+    const seq=++auditSequence;
+    if (!older) {
+      filters={kind:kind.value,search:query.value.trim(),days:Number(days.value)};
+      entries.replaceChildren();
+      cursor=null;
+    }
+    more.hidden=true;
+    auditStatus.textContent="Loading activity…";
+    try {
+      const page=await api({action:"moderator_audit",...filters,cursor});
+      if (seq!==auditSequence || !audit.open || !board?.owner) return;
+      entries.append(...page.events.map(auditRow));
+      if (!older) entries.scrollTop=0;
+      cursor=page.cursor;
+      const count=entries.childElementCount;
+      auditStatus.textContent=count+" event"+(count===1?"":"s")+" shown · Newest first";
+      if (!count) entries.append(node("p","No activity matches these filters.","audit-empty"));
+      more.hidden=!cursor;
+    } catch (err) {
+      if (seq!==auditSequence) return;
+      if (err.status===403 || err.status===401) { audit.close(); $("audit-open").hidden=true; }
+      else { auditStatus.textContent=err.message; more.hidden=!cursor; }
+    }
+  }
+  $("audit-open").onclick=()=>{if (board?.owner) {audit.showModal();loadAudit();}};
+  $("audit-filters").onsubmit=event=>{event.preventDefault();loadAudit();};
+  kind.onchange=days.onchange=()=>loadAudit();
+  $("audit-clear").onclick=()=>{$("audit-filters").reset();loadAudit();};
+  more.onclick=()=>loadAudit(true);
+  audit.addEventListener("close",()=>{
+    ++auditSequence;
+    cursor=filters=null;
+    entries.replaceChildren();
+    auditStatus.textContent="";
+    $("audit-filters").reset();
+  });
   const support = $("support-menu"), supportStatus = $("support-status");
   const supportMuteKey = () => "cf-support-muted-" + board.me;
   let supportBusy = false, onDuty = false, supportMuted = false;

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { sendPush } from "./board-notifications.mjs";
 import { json } from "./wiki-security.mjs";
 import { usernameOf } from "./profiles.mjs";
+import { auditDuty } from "./moderator-audit.mjs";
 
 const digest = code => createHash("sha256").update(code).digest("hex");
 const validId = id => typeof id === "string" && /^[1-9]\d{0,18}$/.test(id);
@@ -24,6 +25,9 @@ async function supportMenu(client, member, { action, onDuty }) {
         [member, onDuty ? now()+shift : 0])
     : await client.query("SELECT duty_until,moderator FROM cf_support_links WHERE member_id=$1", [member]);
   if (!link) return json({ linked:false });
+  if (action === "support_duty") {
+    await auditDuty(client,link.moderator,onDuty).catch(() => console.warn("Could not record moderator duty change."));
+  }
   if (action === "support_test") {
     const { test, accepted } = await testAlerts(client, { moderator:link.moderator, member }, sendPush);
     return json({ linked:test !== "changed", test, accepted });
