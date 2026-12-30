@@ -92,6 +92,7 @@ test("the board reads only the signed-in moderator’s open calls while on duty"
       assert.match(sql,/l.member_id=ANY\(q.audience\)/);
       assert.match(sql,/NOT q.closed/);
       assert.match(sql,/35 seconds/);
+      assert.match(sql,/10 minutes/);
       return { rows:[{ticket,issue:"Vehicle",age:8}] };
     }
     assert.equal(args[0],member);
@@ -118,7 +119,7 @@ test("closed tickets ignore delayed heartbeats and invalid shifts are rejected",
   }};
   const msg = {action:"notify",ticket,created:Math.floor(Date.now()/1000),issue:"Factory",moderators:["123"]};
   assert.equal((await receiveSupport(db,msg,assert.fail)).status,200);
-  for (const body of [{...msg,issue:"private text"},{...msg,created:0},{action:"close",ticket:""},
+  for (const body of [{...msg,issue:"private text"},{...msg,created:0},{...msg,created:msg.created-600},{action:"close",ticket:""},
     {action:"shift",moderator:"123",untilTime:Date.now(),write:true}]) {
     assert.equal((await receiveSupport(null,body)).status,400);
   }

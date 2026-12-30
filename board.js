@@ -358,7 +358,9 @@
   window.addEventListener("storage", event => {
     if (board && event.key === supportMuteKey()) readSupportSound();
   });
+  let callExpiry;
   function renderCalls(data) {
+    clearTimeout(callExpiry);
     $("support-open").hidden = $("support-linked").hidden = !data.linked;
     $("support-link").hidden = Boolean(data.linked);
     const list = $("call-list");
@@ -395,6 +397,15 @@
       rows.delete(ticket);
     });
     rows.forEach(row => row.remove());
+    // Remove expired links between polls, even if the next refresh stalls.
+    const started = Date.now();
+    const seconds = Math.min(...data.calls.map(call => 600 - call.age));
+    callExpiry = setTimeout(() => {
+      if (!support.open || !board) return;
+      const elapsed = Math.max(seconds, Math.floor((Date.now() - started) / 1000));
+      const calls = data.calls.map(call => ({ ...call, age: call.age + elapsed })).filter(call => call.age < 600);
+      renderCalls({ ...data, calls, remaining: Math.max(0, data.remaining - elapsed) });
+    }, Math.max(0, seconds * 1000));
   }
   const testResults = {
     sent:"Test sent. Check your registered devices.", partial:"Some devices missed the test. Check notification settings.",
@@ -448,6 +459,7 @@
   $("support-test").onclick = () => supportRequest("support_test");
   $("support-duty").onclick = () => supportRequest("support_duty");
   support.addEventListener("close", () => {
+    clearTimeout(callExpiry);
     $("support-code").value = "";
     $("support-linked").hidden = $("support-link").hidden = true;
     $("call-list").replaceChildren();

@@ -33,12 +33,12 @@ async function supportMenu(client, member, { action, onDuty }) {
   if (remaining) {
     // A live lease and a game-authorized notification are both required.
     const { rows } = await client.query(
-      `SELECT q.ticket,q.issue,EXTRACT(EPOCH FROM NOW()-q.started_at)::int AS age
+      `SELECT q.ticket,q.issue,FLOOR(EXTRACT(EPOCH FROM NOW()-q.started_at))::int AS age
        FROM cf_support_queue q JOIN cf_notifications n ON n.support_id=q.ticket
        JOIN cf_support_links l ON l.member_id=n.recipient
        WHERE n.recipient=$1 AND l.moderator=$2 AND l.member_id=ANY(q.audience) AND l.duty_until>EXTRACT(EPOCH FROM NOW())
          AND NOT q.closed AND q.issue IS NOT NULL AND q.refreshed_at>NOW()-INTERVAL '35 seconds'
-         AND q.started_at>NOW()-INTERVAL '15 minutes' ORDER BY q.started_at LIMIT 100`, [member,link.moderator]);
+         AND q.started_at>NOW()-INTERVAL '10 minutes' ORDER BY q.started_at LIMIT 100`, [member,link.moderator]);
     result.calls = rows.map(row => ({ ticket:row.ticket, issue:issues.get(row.issue), age:Math.max(0,row.age) }));
   }
   return json(result);
@@ -182,7 +182,7 @@ export async function receiveSupport(pool, body, push, send = sendPush) {
   }
   if (body.issue !== undefined) {
     if (!issues.has(body.issue) || !Number.isSafeInteger(body.created) ||
-        body.created>now()+30 || body.created<=now()-900) return json({error:"Invalid call"},400);
+        body.created>now()+30 || body.created<=now()-600) return json({error:"Invalid call"},400);
     const live = await pool.query(
       `WITH stale AS (DELETE FROM cf_support_queue WHERE refreshed_at<NOW()-INTERVAL '20 minutes')
        INSERT INTO cf_support_queue(ticket,issue,started_at,audience)
