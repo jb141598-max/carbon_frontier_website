@@ -186,3 +186,15 @@ legend {font-size:14px;color:#dedde6;font-weight:700;padding:0 5px}
 #label-list strong small {display:block;font-weight:400;margin-top:3px}
 #restore-roles:not(:empty) {margin-top:12px}
 #grant select {width:100%;min-width:0}
+#flagged[aria-pressed=true],.flag-badge {color:#ffd093;background:#462b17;border-color:#cf874c}
+.flag-badge,.discord-badge {padding:2px 6px;border-radius:5px;font-size:12px;font-weight:700}
+.discord-badge {background:#323250;color:#c0c6ff}
+.report-fields {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.report-fields .flag-choice {display:flex;align-items:center;gap:8px;color:#ffd093;font-weight:700}
+.flag-choice input {width:17px;height:17px;margin:0;accent-color:#e1464e}
+#source-link {color:#c0c6ff;font-size:14px}
+#codex {font-size:13px;padding:7px 10px}
+#codex-state {color:#8fe7b7}
+#codex-form {display:grid;gap:12px;margin-top:18px}
+#codex-connect {margin-left:auto}
+#codex-disconnect {color:#ff9da7}

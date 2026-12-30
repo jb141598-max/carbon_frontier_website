@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=9">
+  <link rel="stylesheet" href="/board.css?v=10">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=9"></script>
+  <script defer src="/board.js?v=10"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -62,6 +62,7 @@
       <input type="search" id="search" placeholder="Search cards or #ID" aria-label="Search cards">
       <select id="filter" aria-label="Category"><option value="">All categories</option></select>
       <button id="mine" aria-pressed="false">Assigned to me</button>
+      <button id="flagged" aria-pressed="false">⚑ Flagged</button>
       <span id="summary"></span>
       <div id="scroll-controls" class="bar" hidden>
         <button id="scroll-left" aria-label="Scroll columns left" aria-controls="lanes">←</button>
@@ -88,6 +89,11 @@
         <div class="choices" id="requirements"></div>
         <p id="matches" aria-live="polite"></p>
       </fieldset>
+      <div class="report-fields">
+        <label class="flag-choice"><input type="checkbox" name="flagged"> Flag for review</label>
+        <a id="source-link" target="_blank" rel="noopener noreferrer" hidden>Open in Discord ↗</a>
+      </div>
+      <label>Discord message link (optional)<input name="discord_url" type="url" maxlength="512" placeholder="https://discord.com/channels/…"></label>
       <small id="byline"></small>
       <p class="feedback" role="alert"></p>
       <div class="bar"><button id="remove" type="button">Delete</button><button class="primary" id="save">Save card</button></div>
@@ -213,6 +219,7 @@
   <dialog id="people" aria-labelledby="team-title">
     <div class="bar"><h2 id="team-title">Team members</h2><button class="close" type="button" aria-label="Close">×</button></div>
     <div class="bar team-tools"><p>Everyone here can create, edit, move and delete cards.</p>
+      <button id="codex" type="button" hidden>Codex</button>
       <button id="manage-roles" type="button" hidden>Manage roles</button>
     </div>
     <form id="grant">
@@ -223,6 +230,18 @@
     <p class="feedback" role="alert"></p>
     <div id="members"></div>
     <small id="access-note">Staff roles include wiki access. Switching to a regular team role removes staff permissions. Only owners can assign Admin.</small>
+  </dialog>
+  <dialog id="codex-dialog" aria-labelledby="codex-title">
+    <div class="bar"><h2 id="codex-title">Codex board access</h2><button class="close" type="button" aria-label="Close">×</button></div>
+    <p id="codex-state" role="status"></p>
+    <p>Allow one device to read the team list and board, create and edit cards, assign work, flag reports and comment for 30 days.</p>
+    <small>It can’t delete cards, manage people, read account emails or edit the wiki. Discord imports happen on request.</small>
+    <form id="codex-form">
+      <label>Connection code<input id="codex-code" required pattern="[a-f0-9]{64}" autocomplete="off" spellcheck="false" placeholder="Paste the code from your Codex workspace"></label>
+      <small>Only approve a code you requested from your own workspace. Connecting replaces any previous device.</small>
+      <p class="feedback" role="alert"></p>
+      <div class="bar"><button type="button" id="codex-disconnect" hidden>Disconnect</button><button id="codex-connect" class="primary">Connect Codex</button></div>
+    </form>
   </dialog>
 </body>
 </html>

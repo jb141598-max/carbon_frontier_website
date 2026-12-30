@@ -1,3 +1,4 @@
+import { authorizeAssistant, discordSource, pairing, pairingActions } from "./_shared/board-assistant.mjs";
 import { changeStaffRole } from "./_shared/staff-roles.mjs";
 import { getDatabase } from "@netlify/database";
 import { createViewer, findRole, json, loadAccessState, verifyGoogleRequest, verifyMutationOrigin } from "./_shared/wiki-security.mjs";
@@ -298,6 +299,9 @@ async function mutateCard(client, body, members, actor, options, pending) {
     if (!validLabels(targets, options, true) || (assignee && targets.length)) {
       return error("Choose an individual or one team category with optional member tags.");
     }
+    const source = discordSource(body.discord_url);
+    if (source === false) return error("Paste a Discord server message link.");
+    if (body.flagged !== undefined && typeof body.flagged !== "boolean") return error("Choose a valid flag.");
     const fields = [title, description, category, status, priority, assignee || null];
     return transaction(client, async () => {
       const prior = action === "update"
@@ -306,12 +310,15 @@ async function mutateCard(client, body, members, actor, options, pending) {
       if (action === "update" && !prior) return cardConflict();
       const saved = action === "create"
         ? await client.query(
-          `INSERT INTO cf_cards(title,description,category,status,priority,assignee,creator)
-           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [...fields, actor])
+          `INSERT INTO cf_cards(title,description,category,status,priority,assignee,creator,flagged,discord_url,codex_created,codex_edited)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10) RETURNING id`,
+          [...fields, actor, body.flagged ?? false, source, actor === null])
         : await client.query(
           `UPDATE cf_cards SET title=$1,description=$2,category=$3,status=$4,priority=$5,
-             assignee=$6,updated_at=NOW(),version=version+1 WHERE id=$7 AND version=$8 RETURNING id`,
-          [...fields, id, version]);
+             assignee=$6,updated_at=NOW(),version=version+1,flagged=COALESCE($9,flagged),
+             discord_url=CASE WHEN $10 THEN $11 ELSE discord_url END,codex_edited=$12
+           WHERE id=$7 AND version=$8 RETURNING id`,
+          [...fields, id, version, body.flagged ?? null, body.discord_url !== undefined, source, actor === null]);
       const cardId = saved.rows[0]?.id;
       if (!cardId) return cardConflict();
       // Older clients have no group controls. Preserve group rules on unrelated edits.
@@ -338,7 +345,7 @@ async function cardReplies(client, body, actor, manager, alerts) {
   if (body.action === "list_replies") {
     if (body.before != null && !validId(body.before)) return error("Invalid reply cursor.");
     const { rows } = await client.query(
-      `SELECT r.id,r.author,p.username,r.kind,r.message,r.created_at
+      `SELECT r.id,r.author,p.username,r.kind,r.message,r.created_at,r.codex_reply
        FROM cf_card_replies r LEFT JOIN cf_profiles p ON p.id=r.author
        WHERE r.card_id=$1 AND ($2::int IS NULL OR r.id<$2)
        ORDER BY r.id DESC LIMIT 31`, [body.cardId, body.before ?? null]
@@ -361,7 +368,7 @@ async function cardReplies(client, body, actor, manager, alerts) {
     const card = (await client.query(cardSnapshot + " WHERE c.id=$1 FOR SHARE", [body.cardId])).rows[0];
     if (!card) return error("This card was removed.", 404);
     const result = await client.query(
-      `INSERT INTO cf_card_replies(card_id,author,kind,message) VALUES ($1,$2,$3,$4) RETURNING id`,
+      `INSERT INTO cf_card_replies(card_id,author,kind,message,codex_reply) VALUES ($1,$2,$3,$4,$2::uuid IS NULL) RETURNING id`,
       [body.cardId, actor, body.kind, message]
     );
     const members = await team(client, alerts.state, false);
@@ -383,6 +390,7 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   });
   if (!canBoard) return error("This board is restricted to the Carbon Frontier team.", 403);
   if (!profile?.username) return error("Choose a username in Menu to start using the board.", 409);
+  if (pairingActions.has(body?.action)) return pairing(client, viewer, body);
   const manager = viewer.canManageEditors;
   const alerts = { actor: profile.id, state, pending };
   if (notificationActions.has(body?.action)) return notificationRequest(client, profile, body);
@@ -404,6 +412,14 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   const { rows: options } = await client.query("SELECT * FROM cf_board_options ORDER BY id");
   if (body?.action === "label_member") return labelMember(client, body, members, options, alerts);
   if (body) return mutateCard(client, body, members, profile.id, options, pending);
+  const { columns, cards } = await boardCards(client);
+  const { unread, latest } = (await client.query(
+    "SELECT count(*)::int AS unread,max(id) AS latest FROM cf_notifications WHERE recipient=$1 AND NOT is_read", [profile.id]
+  )).rows[0];
+  return json({ me: profile.id, unread, latest, manager, owner: viewer.canManageAdmins, members, options, columns, cards });
+}
+
+async function boardCards(client) {
   // Read the columns and their cards from a single consistent snapshot.
   const { rows } = await client.query(
     `SELECT c.id,c.name,c.color,c.description,c.version,
@@ -420,18 +436,31 @@ export async function boardRequest(client, account, profileOnly, body, pending =
      GROUP BY c.id ORDER BY c.sort_order NULLS LAST,c.id`
   );
   const columns = rows.map(({ cards, ...column }) => column);
-  const { unread, latest } = (await client.query(
-    "SELECT count(*)::int AS unread,max(id) AS latest FROM cf_notifications WHERE recipient=$1 AND NOT is_read", [profile.id]
-  )).rows[0];
-  return json({ me: profile.id, unread, latest, manager, owner: viewer.canManageAdmins, members, options, columns, cards: rows.flatMap(row => row.cards) });
+  return { columns, cards: rows.flatMap(row => row.cards) };
+}
+
+export async function assistantRequest(client, token, profileOnly, body, pending = []) {
+  const denied = await authorizeAssistant(client, token, profileOnly, body);
+  if (denied) return denied;
+  const state = await loadAccessState(client);
+  if (body?.action === "reply" || body?.action === "list_replies") {
+    return cardReplies(client, body, null, false, { state, actor: null, pending });
+  }
+  const members = await team(client, state, false);
+  const { rows: options } = await client.query("SELECT * FROM cf_board_options WHERE kind<>'role' ORDER BY id");
+  if (body) return mutateCard(client, body, members, null, options, pending);
+  return json({ ...await boardCards(client), options,
+    members: members.map(({ id, username, labels }) => ({ id, username, labels })) });
 }
 
 export default async function handler(request) {
   if (!["GET","POST"].includes(request.method)) return error("Method not allowed.", 405);
   const write = request.method === "POST";
   if (write && !verifyMutationOrigin(request)) return error("Invalid request origin.", 403);
-  const auth = await verifyGoogleRequest(request);
-  if (!auth.ok) return error(auth.message, auth.status);
+  const authorization = request.headers.get("authorization") || "";
+  const assistant = authorization.startsWith("Bearer cfboard_");
+  const auth = assistant ? null : await verifyGoogleRequest(request);
+  if (!assistant && !auth.ok) return error(auth.message, auth.status);
   const body = write && await request.json().catch(() => null);
   if (write && (!body || typeof body !== "object" || Array.isArray(body))) return error("Invalid request.");
   const profileOnly = new URL(request.url).searchParams.has("profile");
@@ -441,7 +470,9 @@ export default async function handler(request) {
     let response;
     const client = await db.pool.connect();
     try {
-      response = await boardRequest(client, auth.account, profileOnly, body, pending);
+      response = assistant
+        ? await assistantRequest(client, authorization.slice(7), profileOnly, body, pending)
+        : await boardRequest(client, auth.account, profileOnly, body, pending);
     } finally {
       client.release();
     }
@@ -450,6 +481,7 @@ export default async function handler(request) {
     }
     return response;
   } catch (err) {
+    if (err.constraint === "cf_discord_source") return error("That Discord report already has a card. Search for its message link.", 409);
     if (["cf_board_columns_name_key","cf_column_name"].includes(err.constraint)) {
       return error("That column name is already in use.", 409);
     }

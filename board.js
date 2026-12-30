@@ -8,7 +8,7 @@
   let board, editing, dragging, busy = false, sequence = 0;
   let token;
   try { token = JSON.parse(localStorage.getItem(key))?.idToken; } catch {}
-  if (!token) { location.replace("/login?return=" + encodeURIComponent(location.pathname + location.search)); return; }
+  if (!token) { location.replace("/login?return=" + encodeURIComponent(location.pathname + location.search + location.hash)); return; }
 
   function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -33,7 +33,7 @@
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (response.status === 401) location.replace("/login?return=" + encodeURIComponent(location.pathname + location.search));
+    if (response.status === 401) location.replace("/login?return=" + encodeURIComponent(location.pathname + location.search + location.hash));
     if (response.status === 401 || (response.status === 403 && !data)) {
       main.hidden = true;
       board = null;
@@ -99,7 +99,15 @@
           }
         }
       }
-      if (!previous) openFromLink();
+      if (!next.owner) $("codex-dialog").close();
+      if (!previous) {
+        openFromLink();
+        const code = new URLSearchParams(location.hash.slice(1)).get("connect-codex");
+        if (code && next.owner && /^[a-f0-9]{64}$/.test(code)) {
+          history.replaceState(null, "", location.pathname + location.search);
+          openCodex(code);
+        }
+      }
     } catch (err) {
       if (current === sequence) $("notice").textContent = err.message;
     }
@@ -239,6 +247,7 @@
     inbox.close();
     $("search").value = $("filter").value = "";
     $("mine").setAttribute("aria-pressed","false");
+    $("flagged").setAttribute("aria-pressed","false");
     render();
     const card = $("card-" + id);
     if (!card) {
@@ -397,6 +406,8 @@
     const el = button("", "card", () => edit(card));
     const meta = node("span", null, "meta");
     meta.append(badge(card.category, options("category").find(o => o.name === card.category)?.color), node("span", "#" + card.id));
+    if (card.flagged) meta.append(node("span","⚑ Flagged","flag-badge"));
+    if (card.discord_url) meta.append(node("span","Discord","discord-badge"));
     el.append(meta, node("strong", card.title));
     if (card.description) el.append(node("span", card.description, "preview"));
     if (card.verdict) el.append(resultBadge(card.verdict));
@@ -462,8 +473,9 @@
     const filter = $("filter").value;
     const mine = $("mine").getAttribute("aria-pressed") === "true";
     const cards = board.cards.filter(c =>
+      ($("flagged").getAttribute("aria-pressed") !== "true" || c.flagged) &&
       (!filter || c.category === filter) && (!mine || matches(c, member(board.me))) &&
-      [c.title, c.description, "#" + c.id, c.category, c.priority, groupName(c), ...recipients(c).map(name)].join(" ").toLowerCase().includes(term)
+      [c.title, c.description, c.discord_url, "#" + c.id, c.category, c.priority, groupName(c), ...recipients(c).map(name)].join(" ").toLowerCase().includes(term)
     );
     $("summary").textContent = cards.length + " of " + board.cards.length + " cards";
     $("team").textContent = "Team (" + board.members.length + ")";
@@ -700,7 +712,7 @@
     function makeReply(reply) {
       const item = node("article", null, "reply");
       const header = node("div", null, "bar");
-      const author = reply.username ? "@" + reply.username : "Former member";
+      const author = reply.codex_reply ? "Codex · Assistant" : reply.username ? "@" + reply.username : "Former member";
       const date = new Date(reply.created_at);
       const time = node("time", date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
       time.dateTime = date.toISOString();
@@ -784,8 +796,11 @@
     editing = card;
     const creator = card && member(card.creator);
     $("card-title").textContent = card ? "Card #" + card.id : "New card";
-    $("byline").textContent = card ? (creator ? "Created by " + name(creator) + " · " : "") +
-      "Updated " + new Date(card.updated_at).toLocaleString() : "";
+    fields.flagged.checked = !!card?.flagged;
+    fields.discord_url.value = card?.discord_url || "";
+    syncSource();
+    $("byline").textContent = card ? (card.codex_created ? "Created by Codex · " : creator ? "Created by " + name(creator) + " · " : "") +
+      (card.codex_edited ? "Updated by Codex · " : "Updated ") + new Date(card.updated_at).toLocaleString() : "";
     form.querySelector(".feedback").textContent = "";
     $("remove").hidden = !card;
     fields.title.value = card?.title || "";
@@ -799,9 +814,17 @@
     fields.status.value = card?.status || status;
     $("editor").showModal();
   }
+  function syncSource() {
+    const link = $("source-link");
+    const url = fields.discord_url.value.trim();
+    link.hidden = !/^https:\/\/(?:(?:canary|ptb|www)\.)?discord(?:app)?\.com\/channels\/\d{15,20}\/\d{15,20}\/\d{15,20}\/?(?:[?#].*)?$/i.test(url);
+    if (link.hidden) link.removeAttribute("href");
+    else link.href = url;
+  }
+  fields.discord_url.oninput = syncSource;
   form.onsubmit = event => {
     event.preventDefault();
-    const data = { ...Object.fromEntries(new FormData(form)), ...assignmentRule() };
+    const data = { ...Object.fromEntries(new FormData(form)), ...assignmentRule(), flagged: fields.flagged.checked };
     if (fields.assignee.selectedIndex < 0 || (fields.assignee.value === "tagged" && !data.targets.length)) {
       form.querySelector(".feedback").textContent = "Choose an assignment or select at least one member tag.";
       return;
@@ -809,6 +832,7 @@
     mutate({ ...data, action: editing ? "update" : "create", id: editing?.id, version: editing?.version }, () => {
       $("editor").close();
       $("search").value = "";
+      if (!data.flagged) $("flagged").setAttribute("aria-pressed","false");
       if ($("filter").value !== data.category) $("filter").value = "";
       if (!matches(data, member(board.me))) $("mine").setAttribute("aria-pressed","false");
     });
@@ -925,7 +949,44 @@
       : { action: "delete_column", id, version, destination: Number($("move-target").value) || null };
     mutate(data, () => showColumnForm());
   };
+  const codexDialog = $("codex-dialog");
+  async function codexRequest(action, fingerprint) {
+    const buttons = [$("codex-connect"), $("codex-disconnect")];
+    const feedback = codexDialog.querySelector(".feedback");
+    feedback.textContent = "";
+    buttons.forEach(b => b.disabled = true);
+    try {
+      const { connection } = await api({ action, fingerprint });
+      $("codex-state").textContent = connection
+        ? "Connected · " + connection.device + " · Expires " + new Date(connection.expires_at).toLocaleDateString()
+        : "No device connected";
+      $("codex-disconnect").hidden = !connection;
+      $("codex-connect").textContent = connection ? "Replace connection" : "Connect Codex";
+      if (action !== "assistant_status") $("codex-code").value = "";
+    } catch (err) {
+      feedback.textContent = err.message;
+    } finally {
+      buttons.forEach(b => b.disabled = false);
+    }
+  }
+  function openCodex(code = "") {
+    $("codex-code").value = code;
+    $("codex-state").textContent = "Checking connection…";
+    $("codex-disconnect").hidden = true;
+    codexDialog.showModal();
+    codexRequest("assistant_status");
+  }
+  $("codex").onclick = () => openCodex();
+  $("codex-form").onsubmit = event => {
+    event.preventDefault();
+    const code = $("codex-code").value.trim();
+    if (confirm("Allow device " + code.slice(0,12) + " to read and edit this board for 30 days?")) {
+      codexRequest("connect_assistant", code);
+    }
+  };
+  $("codex-disconnect").onclick = () => codexRequest("disconnect_assistant");
   function renderMembers() {
+    $("codex").hidden = !board.owner;
     $("manage-roles").hidden = $("grant").hidden = $("access-note").hidden = !board.manager;
     const roleSelect = $("grant").elements.role;
     const selected = roleSelect.selectedOptions[0]?.dataset.id;
@@ -994,8 +1055,8 @@
   document.querySelectorAll(".close").forEach(b => b.onclick = () => b.closest("dialog").close());
   $("create").onclick = () => edit(null);
   $("filter").onchange = $("search").oninput = render;
-  $("mine").onclick = () => {
-    $("mine").setAttribute("aria-pressed", String($("mine").getAttribute("aria-pressed") !== "true"));
+  for (const toggle of [$("mine"), $("flagged")]) toggle.onclick = () => {
+    toggle.setAttribute("aria-pressed", String(toggle.getAttribute("aria-pressed") !== "true"));
     render();
   };
   window.addEventListener("storage", event => { if (!event.key || event.key === key) location.reload(); });
