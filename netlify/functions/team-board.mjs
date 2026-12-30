@@ -2,6 +2,8 @@ import { getDatabase } from "@netlify/database";
 import { createViewer, findRole, json, loadAccessState, verifyGoogleRequest, verifyMutationOrigin } from "./_shared/wiki-security.mjs";
 import { usernameOf, usernameError, nameTaken, displayName } from "./_shared/profiles.mjs";
 
+import { notificationActions, notificationRequest, cardSnapshot, cardEvents, recordEvents, deliverPush } from "./_shared/board-notifications.mjs";
+
 export const config = { path: "/api/team-board" };
 let db;
 const error = (message, status = 400) => json({ error: message }, status);
@@ -67,12 +69,17 @@ async function manage(client, state, body) {
 
 const columnActions = new Set(["add_column", "edit_column", "delete_column", "reorder_columns"]);
 
-async function deleteColumn(client, body, rows) {
+async function deleteColumn(client, body, rows, alerts) {
   const source = rows.find(c => c.id === body.id);
   if (!source || source.version !== body.version) return error("This column has changed. Reopen Columns.", 409);
   if (rows.length === 1) return error("Keep at least one column on the board.");
   const target = rows.find(c => c.id === body.destination && c.id !== source.id);
   if (target) {
+    const cards = (await client.query(cardSnapshot + " WHERE c.status=$1 FOR UPDATE", [source.name])).rows;
+    if (cards.length) {
+      const members = await team(client, alerts.state, false);
+      await recordEvents(client, cards.flatMap(c => cardEvents(members, alerts.actor, { ...c, status: target.name }, c)), alerts.pending);
+    }
     await client.query(
       `UPDATE cf_cards SET status=$1,version=version+1,updated_at=NOW() WHERE status=$2`,
       [target.name, source.name]
@@ -154,7 +161,7 @@ function validLabels(ids, options, singleTeam = false) {
     (!singleTeam || selected.filter(o => o.kind === "team").length <= 1);
 }
 
-async function labelMember(client, body, members, options) {
+async function labelMember(client, body, members, options, alerts) {
   if (!members.some(m => m.id === body.id)) return error("Choose a current team member.");
   if (!validId(body.version) || !validLabels(body.labels, options)) return error("Choose current team categories and tags.");
   return transaction(client, async () => {
@@ -165,11 +172,18 @@ async function labelMember(client, body, members, options) {
     if (!result.rows.length) return error("This member changed. Reopen their labels.", 409);
     await client.query("DELETE FROM cf_member_labels WHERE member_id=$1", [body.id]);
     await client.query("INSERT INTO cf_member_labels(member_id,option_id) SELECT $1,unnest($2::int[])", [body.id, body.labels]);
+    const person = members.find(m => m.id === body.id);
+    if (person.id !== alerts.actor && body.labels.some(id => !person.labels.includes(id))) {
+      const { rows } = await client.query(cardSnapshot + " WHERE EXISTS (SELECT 1 FROM cf_card_targets WHERE card_id=c.id)");
+      const newlyAssigned = rows.filter(c => !c.targets.every(id => person.labels.includes(id)));
+      const updated = { ...person, labels: body.labels };
+      await recordEvents(client, newlyAssigned.flatMap(c => cardEvents([updated], alerts.actor, c)), alerts.pending);
+    }
     return json({ ok: true });
   });
 }
 
-async function changeLayout(client, body) {
+async function changeLayout(client, body, alerts) {
   return transaction(client, async () => {
     // Lock in ID order for both operations, then read the latest display order.
     const { rows } = await client.query(
@@ -179,16 +193,16 @@ async function changeLayout(client, body) {
     );
     return body.action === "reorder_columns"
       ? reorderColumns(client, body, rows)
-      : deleteColumn(client, body, rows);
+      : deleteColumn(client, body, rows, alerts);
   });
 }
 
-async function manageColumn(client, body) {
-  if (body.action === "reorder_columns") return changeLayout(client, body);
+async function manageColumn(client, body, alerts) {
+  if (body.action === "reorder_columns") return changeLayout(client, body, alerts);
   if (body.action !== "add_column" && (!Number.isSafeInteger(body.id) || !Number.isSafeInteger(body.version))) {
     return error("Choose a current column.");
   }
-  if (body.action === "delete_column") return changeLayout(client, body);
+  if (body.action === "delete_column") return changeLayout(client, body, alerts);
   const name = typeof body.name === "string" && body.name.trim().replace(/\s+/g, " ");
   if (!name || name.length > 40) return error("Use a column name between 1 and 40 characters.");
   if (typeof body.color !== "string" || !/^#[a-f0-9]{6}$/i.test(body.color)) return error("Choose a valid dot color.");
@@ -206,7 +220,7 @@ async function manageColumn(client, body) {
   return result.rows.length ? json({ ok: true }) : error("This column has changed. Reopen Columns.", 409);
 }
 
-async function mutateCard(client, body, members, actor, options) {
+async function mutateCard(client, body, members, actor, options, pending) {
   const { action, id, version, category, status, priority, assignee } = body;
   if (!["create", "update", "delete"].includes(action)) return error("Unknown board action.");
   if (action !== "create" && (!Number.isSafeInteger(id) || !Number.isSafeInteger(version))) {
@@ -229,6 +243,10 @@ async function mutateCard(client, body, members, actor, options) {
     }
     const fields = [title, description, category, status, priority, assignee || null];
     return transaction(client, async () => {
+      const prior = action === "update"
+        ? (await client.query(cardSnapshot + " WHERE c.id=$1 AND c.version=$2 FOR UPDATE", [id, version])).rows[0]
+        : null;
+      if (action === "update" && !prior) return cardConflict();
       const saved = action === "create"
         ? await client.query(
           `INSERT INTO cf_cards(title,description,category,status,priority,assignee,creator)
@@ -246,6 +264,9 @@ async function mutateCard(client, body, members, actor, options) {
       if (targets.length) await client.query(
         "INSERT INTO cf_card_targets(card_id,option_id) SELECT $1,unnest($2::int[])", [cardId, targets]
       );
+      const current = { id: cardId, status, priority, assignee,
+        targets: body.targets === undefined && !assignee && prior ? prior.targets : targets };
+      await recordEvents(client, cardEvents(members, actor, current, prior), pending);
       return json({ ok: true, id: cardId });
     });
   }
@@ -255,7 +276,7 @@ async function mutateCard(client, body, members, actor, options) {
 const cardConflict = () => error("Someone changed or removed this card. Reopen it to see the latest version.", 409);
 const validId = id => Number.isInteger(id) && id > 0 && id <= 2147483647;
 
-async function cardReplies(client, body, actor, manager) {
+async function cardReplies(client, body, actor, manager, alerts) {
   if (!validId(body.cardId)) return error("Choose a card.");
   if (body.action === "list_replies") {
     if (body.before != null && !validId(body.before)) return error("Invalid reply cursor.");
@@ -279,15 +300,20 @@ async function cardReplies(client, body, actor, manager) {
   if (!["comment", "fixed", "broken", "passed"].includes(body.kind)) return error("Choose a reply type.");
   if (body.kind === "comment" && !message) return error("Write a comment or choose a test result.");
   if (message.length > 2000 || message.includes("\0")) return error("Use up to 2,000 characters for a reply.");
-  const result = await client.query(
-    `INSERT INTO cf_card_replies(card_id,author,kind,message)
-     SELECT id,$2,$3,$4 FROM cf_cards WHERE id=$1 RETURNING id`,
-    [body.cardId, actor, body.kind, message]
-  );
-  return result.rows.length ? json({ ok: true, id: result.rows[0].id }) : error("This card was removed.", 404);
+  return transaction(client, async () => {
+    const card = (await client.query(cardSnapshot + " WHERE c.id=$1 FOR SHARE", [body.cardId])).rows[0];
+    if (!card) return error("This card was removed.", 404);
+    const result = await client.query(
+      `INSERT INTO cf_card_replies(card_id,author,kind,message) VALUES ($1,$2,$3,$4) RETURNING id`,
+      [body.cardId, actor, body.kind, message]
+    );
+    const members = await team(client, alerts.state, false);
+    await recordEvents(client, cardEvents(members, actor, card, null, true), alerts.pending);
+    return json({ ok: true, id: result.rows[0].id });
+  });
 }
 
-export async function boardRequest(client, account, profileOnly, body) {
+export async function boardRequest(client, account, profileOnly, body, pending = []) {
   const state = await loadAccessState(client);
   const viewer = createViewer(state, account);
   const profile = profileOnly && body
@@ -301,14 +327,16 @@ export async function boardRequest(client, account, profileOnly, body) {
   if (!canBoard) return error("This board is restricted to the Carbon Frontier team.", 403);
   if (!profile?.username) return error("Choose a username in Menu to start using the board.", 409);
   const manager = viewer.canManageEditors;
+  const alerts = { actor: profile.id, state, pending };
+  if (notificationActions.has(body?.action)) return notificationRequest(client, profile, body);
   if (["list_replies", "reply", "remove_reply"].includes(body?.action)) {
-    return cardReplies(client, body, profile.id, manager);
+    return cardReplies(client, body, profile.id, manager, alerts);
   }
   if (body?.action === "grant" || body?.action === "revoke") {
     return manager ? manage(client, state, body) : error("Only owners and admins can manage access.", 403);
   }
   if (columnActions.has(body?.action)) {
-    return manager ? manageColumn(client, body) : error("Only owners and admins can manage columns.", 403);
+    return manager ? manageColumn(client, body, alerts) : error("Only owners and admins can manage columns.", 403);
   }
   if (["add_option", "edit_option", "delete_option", "label_member"].includes(body?.action)) {
     if (!manager) return error("Only owners and admins can manage labels.", 403);
@@ -316,8 +344,8 @@ export async function boardRequest(client, account, profileOnly, body) {
   }
   const members = await team(client, state, manager);
   const { rows: options } = await client.query("SELECT * FROM cf_board_options ORDER BY id");
-  if (body?.action === "label_member") return labelMember(client, body, members, options);
-  if (body) return mutateCard(client, body, members, profile.id, options);
+  if (body?.action === "label_member") return labelMember(client, body, members, options, alerts);
+  if (body) return mutateCard(client, body, members, profile.id, options, pending);
   // Read the columns and their cards from a single consistent snapshot.
   const { rows } = await client.query(
     `SELECT c.id,c.name,c.color,c.description,c.version,
@@ -334,7 +362,10 @@ export async function boardRequest(client, account, profileOnly, body) {
      GROUP BY c.id ORDER BY c.sort_order NULLS LAST,c.id`
   );
   const columns = rows.map(({ cards, ...column }) => column);
-  return json({ me: profile.id, manager, members, options, columns, cards: rows.flatMap(row => row.cards) });
+  const { unread } = (await client.query(
+    "SELECT count(*)::int AS unread FROM cf_notifications WHERE recipient=$1 AND NOT is_read", [profile.id]
+  )).rows[0];
+  return json({ me: profile.id, unread, manager, members, options, columns, cards: rows.flatMap(row => row.cards) });
 }
 
 export default async function handler(request) {
@@ -348,12 +379,18 @@ export default async function handler(request) {
   const profileOnly = new URL(request.url).searchParams.has("profile");
   try {
     db ||= getDatabase();
+    const pending = [];
+    let response;
     const client = await db.pool.connect();
     try {
-      return await boardRequest(client, auth.account, profileOnly, body);
+      response = await boardRequest(client, auth.account, profileOnly, body, pending);
     } finally {
       client.release();
     }
+    if (response.ok && pending.length) {
+      await deliverPush(db.pool, pending).catch(() => console.warn("Unable to deliver board notifications"));
+    }
+    return response;
   } catch (err) {
     if (["cf_board_columns_name_key","cf_column_name"].includes(err.constraint)) {
       return error("That column name is already in use.", 409);

@@ -5,14 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <title>Team board | Carbon Frontier</title>
+  <link rel="manifest" href="/board.webmanifest">
+  <link rel="apple-touch-icon" href="/favicon.png">
   <link rel="icon" href="/favicon.png">
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=5">
+  <link rel="stylesheet" href="/board.css?v=6">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=5"></script>
+  <script defer src="/board.js?v=6"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -45,6 +47,11 @@
         <h1>Team board</h1>
       </div>
       <div class="bar">
+        <button type="button" id="alerts" aria-label="Notifications" title="Notifications">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21a3 3 0 0 0 4 0M12 2v1"/>
+          </svg><span id="unread" hidden></span>
+        </button>
         <button id="labels" type="button" hidden>Labels</button>
         <button id="columns" type="button" hidden>Columns</button>
         <button id="team" type="button">Team</button>
@@ -85,26 +92,55 @@
       <p class="feedback" role="alert"></p>
       <div class="bar"><button id="remove" type="button">Delete</button><button class="primary" id="save">Save card</button></div>
     </form>
-    <section id="discussion" aria-labelledby="discussion-title" hidden>
-      <h3 id="discussion-title">Replies <span class="count" id="reply-count"></span></h3>
-      <form id="reply-form">
-        <textarea id="reply-text" aria-label="Reply" maxlength="2000" rows="3" placeholder="Write a reply or share what you tested…"></textarea>
-        <div class="bar">
-          <select id="reply-kind" aria-label="Reply type">
-            <option value="comment">Comment</option>
-            <option value="fixed">Verified fixed</option>
-            <option value="broken">Still broken</option>
-            <option value="passed">Works as expected</option>
-          </select>
-          <button class="primary" type="submit">Post reply</button>
-        </div>
-      </form>
-      <p class="feedback" role="alert" id="reply-feedback"></p>
-      <div id="thread" aria-live="polite">
-        <div id="replies"></div>
-        <button type="button" id="older" hidden>Show older replies</button>
+  </dialog>
+  <template id="thread-template">
+    <div class="conversation">
+      <div class="reply-actions">
+        <button type="button" class="reply-start">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M10 5 3 12l7 7v-4c5 0 8 0 11 4 0-8-4-10-11-10Z"/></svg>Reply
+        </button>
+        <button type="button" class="reply-toggle" aria-expanded="false">
+          <span></span><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+        </button>
       </div>
-    </section>
+      <section class="thread" hidden>
+        <form class="reply-form" hidden>
+          <textarea aria-label="Reply" maxlength="2000" rows="3" placeholder="Write a reply or share what you tested…"></textarea>
+          <div class="bar">
+            <select aria-label="Reply type">
+              <option value="comment">Comment</option>
+              <option value="fixed">Verified fixed</option>
+              <option value="broken">Still broken</option>
+              <option value="passed">Works as expected</option>
+            </select>
+            <button class="primary" type="submit">Post reply</button>
+          </div>
+        </form>
+        <p class="feedback" role="alert"></p>
+        <div class="replies" aria-live="polite"></div>
+        <button type="button" class="older" hidden>Show older replies</button>
+      </section>
+    </div>
+  </template>
+  <dialog id="inbox" aria-labelledby="inbox-title">
+    <div class="bar"><h2 id="inbox-title">Notifications</h2><button class="close" type="button" aria-label="Close">×</button></div>
+    <div class="push-panel">
+      <div class="bar"><strong>On this device</strong><button id="push-toggle" type="button" disabled>Checking…</button></div>
+      <small id="push-status" role="status"></small>
+      <details>
+        <summary>Notification preferences</summary>
+        <form id="preferences">
+          <label><input type="checkbox" name="assignments">New assignments, including groups</label>
+          <label><input type="checkbox" name="replies">Replies to cards I created or am assigned</label>
+          <label><input type="checkbox" name="changes">Status or priority changes on my assignments</label>
+          <button class="primary">Save preferences</button>
+          <small id="preferences-status" role="status"></small>
+        </form>
+      </details>
+    </div>
+    <p class="feedback" role="alert"></p>
+    <div class="bar"><strong>Recent activity</strong><button id="mark-all" type="button" disabled>Mark all as read</button></div>
+    <div id="inbox-list"></div>
   </dialog>
   <dialog id="column-dialog" aria-labelledby="column-title">
     <div class="bar"><h2 id="column-title">Manage columns</h2><button class="close" type="button" aria-label="Close">×</button></div>

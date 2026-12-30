@@ -7,11 +7,12 @@ import { maskIdentities } from "../netlify/functions/_shared/private-identities.
 const account = { email: "visitor@example.test" };
 const profile = { id: "stable-id", username: "Test_123", email: account.email, hide_email: true };
 function stub(role, staff = false, wikiRole = "wiki_editor") {
-  const member = { ...profile, board_role: role };
+  const member = { ...profile, labels: [], board_role: role };
   return {
     async query(sql) {
       if (sql.includes("FROM wiki_settings")) return { rows: [{ visibility: "public", editing_mode: "open" }] };
       if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: wikiRole }] : [] };
+      if (sql.includes("AS unread FROM cf_notifications")) return { rows: [{ unread: 0 }] };
       if (sql.includes("FROM cf_profiles")) return { rows: [member] };
       if (sql.includes("FROM cf_board_options")) return { rows: [
         { id: 1, kind: "team", name: "PC" }, { id: 2, kind: "team", name: "Mobile" },
@@ -123,6 +124,7 @@ test("column deletion preserves cards and only commits after moving them", async
   const query = client.query;
   const operations = [];
   client.query = async (sql, values) => {
+    if (sql.includes("FROM cf_cards c WHERE c.status=")) return { rows: [] };
     if (sql.includes("FOR UPDATE")) return { rows: [
       { id: 1, name: "Draft", version: 2 }, { id: 2, name: "Testing", version: 1 }
     ] };
@@ -192,6 +194,8 @@ test("reply threads are private and use the signed-in author's identity", async 
   const query = client.query;
   let writes = 0;
   client.query = async (sql, values) => {
+    if (sql.includes("FROM cf_cards c WHERE c.id=")) return { rows: [{ id: 22, targets: [] }] };
+    if (["BEGIN","COMMIT"].includes(sql)) return;
     if (!sql.startsWith("INSERT INTO cf_card_replies")) return query(sql);
     writes++;
     assert.deepEqual(values, [22, profile.id, "fixed", "Retested"]);

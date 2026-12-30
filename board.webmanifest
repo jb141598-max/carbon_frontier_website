@@ -1,0 +1,10 @@
+{
+  "id": "/board",
+  "name": "Carbon Frontier Team Board",
+  "short_name": "CF Board",
+  "start_url": "/board",
+  "display": "standalone",
+  "background_color": "#0d0d10",
+  "theme_color": "#19191e",
+  "icons": [{ "src": "/favicon.png", "type": "image/png" }]
+}

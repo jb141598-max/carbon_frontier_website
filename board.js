@@ -8,7 +8,7 @@
   let board, editing, dragging, busy = false, sequence = 0;
   let token;
   try { token = JSON.parse(localStorage.getItem(key))?.idToken; } catch {}
-  if (!token) { location.replace("/login?return=/board"); return; }
+  if (!token) { location.replace("/login?return=" + encodeURIComponent(location.pathname + location.search)); return; }
 
   function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -33,12 +33,14 @@
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (response.status === 401) location.replace("/login?return=/board");
+    if (response.status === 401) location.replace("/login?return=" + encodeURIComponent(location.pathname + location.search));
     if ([401,403].includes(response.status)) {
       main.hidden = true;
       board = null;
       $("lanes").replaceChildren();
       $("members").replaceChildren();
+      $("inbox-list").replaceChildren();
+      conversations.clear();
       document.querySelectorAll("dialog[open]").forEach(d => d.close());
       document.querySelector(".cf-board-link")?.remove();
     }
@@ -51,7 +53,6 @@
     try {
       const next = await api();
       if (current !== sequence) return;
-      const oldCard = editing && board?.cards.find(c => c.id === editing.id);
       const columnsChanged = JSON.stringify(next.columns) !== JSON.stringify(board?.columns);
       const changed = JSON.stringify(next) !== JSON.stringify(board);
       const previous = board;
@@ -60,6 +61,7 @@
       board = next;
       $("notice").textContent = "";
       main.hidden = false;
+      setUnread(next.unread);
       if (changed) {
         if (optionsChanged) updateFilter(previous);
         if (!board.manager) {
@@ -74,10 +76,9 @@
           if (!card) {
             $("editor").close();
             $("notice").textContent = "This card was removed.";
-          } else if (card.last_reply !== oldCard?.last_reply || card.reply_count !== oldCard?.reply_count) {
-            loadReplies(card);
           }
         }
+        if ($("inbox").open && previous?.unread !== next.unread) loadInbox();
         if ($("people").open) renderMembers();
         if (!board.manager) $("column-dialog").close();
         else if (columnsChanged && $("column-dialog").open) renderColumns();
@@ -90,6 +91,7 @@
           }
         }
       }
+      if (!previous) openFromLink();
     } catch (err) {
       if (current === sequence) $("notice").textContent = err.message;
     }
@@ -107,13 +109,149 @@
       done?.();
       await refresh();
     } catch (err) {
-      const target = feedback.closest("dialog")?.open ? feedback : $("notice");
+      const target = feedback.isConnected && !feedback.closest("dialog:not([open])") ? feedback : $("notice");
       target.textContent = err.message;
     } finally {
       buttons.forEach(b => b.disabled = false);
       busy = false;
     }
   }
+
+  const inbox = $("inbox");
+  const inboxError = inbox.querySelector(".feedback");
+  const prefs = $("preferences");
+  const pushButton = $("push-toggle");
+  const pushStatus = $("push-status");
+  let inboxSequence = 0;
+  function setUnread(count) {
+    $("unread").hidden = !count;
+    $("unread").textContent = count > 99 ? "99+" : count;
+    $("alerts").setAttribute("aria-label", count ? "Notifications, " + count + " unread" : "Notifications");
+  }
+  function showCard(id) {
+    inbox.close();
+    $("search").value = $("filter").value = "";
+    $("mine").setAttribute("aria-pressed","false");
+    render();
+    const card = $("card-" + id);
+    if (!card) {
+      $("notice").textContent = "This card is no longer available.";
+      return;
+    }
+    conversations.get(id).expand(true);
+    card.querySelector(".card").focus({ preventScroll: true });
+    card.scrollIntoView({ block: "center", inline: "center" });
+  }
+  function openFromLink() {
+    const query = new URLSearchParams(location.search);
+    const id = Number(query.get("card"));
+    const notice = Number(query.get("notice"));
+    if (Number.isSafeInteger(id) && id > 0) {
+      showCard(id);
+      if (notice) markRead(notice);
+    } else if (query.has("inbox")) $("alerts").click();
+  }
+  async function markRead(id, all = false) {
+    try {
+      await api({ action: "mark_read", id, all });
+      await refresh();
+    } catch (err) { (inbox.open ? inboxError : $("notice")).textContent = err.message; }
+  }
+  async function loadInbox(initial = false) {
+    const request = ++inboxSequence;
+    try {
+      const data = await api({ action: "inbox" });
+      if (!inbox.open || request !== inboxSequence) return;
+      if (initial || prefs.querySelector("button").disabled) {
+        for (const key of ["assignments","replies","changes"]) prefs.elements[key].checked = data[key];
+        prefs.querySelector("button").disabled = false;
+      }
+      $("mark-all").disabled = !board.unread || !data.items.length;
+      $("mark-all").onclick = () => markRead(data.items[0].id, true);
+      const items = data.items.map(item => {
+        const row = button("", "inbox-item", () => {
+          showCard(item.card_id);
+          if (!item.is_read) markRead(item.id);
+        });
+        row.classList.toggle("unread", !item.is_read);
+        const stamp = new Date(item.created_at).toLocaleString(undefined, { dateStyle:"medium", timeStyle:"short" });
+        row.append(node("small", item.detail + " · " + stamp), node("span", "#" + item.card_id + " " + item.title));
+        return row;
+      });
+      $("inbox-list").replaceChildren(...(items.length ? items : [node("small","No notifications yet.")]));
+    } catch (err) { inboxError.textContent = err.message; }
+  }
+  prefs.onchange = () => { $("preferences-status").textContent = ""; };
+  prefs.onsubmit = async event => {
+    event.preventDefault();
+    inboxError.textContent = "";
+    try {
+      await api({ action: "preferences", assignments: prefs.elements.assignments.checked,
+        replies: prefs.elements.replies.checked, changes: prefs.elements.changes.checked });
+      $("preferences-status").textContent = "Saved";
+    } catch (err) { inboxError.textContent = err.message; }
+  };
+  async function preparePush() {
+    pushButton.disabled = true;
+    pushButton.textContent = "Checking…";
+    pushStatus.textContent = "";
+    const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (appleMobile && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches) {
+      pushButton.textContent = "Home Screen required";
+      pushStatus.textContent = "Use Share → Add to Home Screen. Open CF Board from there to turn on notifications.";
+      return;
+    }
+    if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) {
+      pushButton.textContent = "Unavailable";
+      pushStatus.textContent = "This browser supports the board inbox only.";
+      return;
+    }
+    try {
+      await navigator.serviceWorker.register("/board-sw.js", { scope: "/board" });
+      const registration = await navigator.serviceWorker.ready;
+      const manager = registration.pushManager;
+      const existing = await manager.getSubscription();
+      const { active, publicKey } = await api({ action: "push_config", endpoint: existing?.endpoint });
+      const keyBytes = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+      pushButton.textContent = active ? "Turn off" : "Turn on";
+      pushButton.disabled = !active && Notification.permission === "denied";
+      pushStatus.textContent = pushButton.disabled ? "Allow notifications for this site in your browser settings first."
+        : active ? "Device alerts are on. Card titles and replies stay private."
+        : "Get alerts even when the board tab is closed.";
+      pushButton.onclick = async () => {
+        pushButton.disabled = true;
+        try {
+          if (active) {
+            await api({ action: "unsubscribe", endpoint: existing.endpoint });
+            await existing.unsubscribe();
+          } else {
+            const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes });
+            const { endpoint, keys } = sub.toJSON();
+            await api({ action: "subscribe", endpoint, keys });
+          }
+          await preparePush();
+        } catch (err) {
+          pushStatus.textContent = err.name === "NotAllowedError"
+            ? "Notifications weren’t allowed. Check this site’s permissions and try again." : err.message;
+          pushButton.disabled = false;
+        }
+      };
+    } catch (err) {
+      pushButton.textContent = "Retry";
+      pushButton.onclick = preparePush;
+      pushButton.disabled = false;
+      pushStatus.textContent = err.message;
+    }
+  }
+  $("alerts").onclick = () => {
+    inboxError.textContent = $("preferences-status").textContent = "";
+    $("inbox-list").replaceChildren(node("small", "Loading…"));
+    $("mark-all").disabled = prefs.querySelector("button").disabled = true;
+    inbox.showModal();
+    loadInbox(true);
+    preparePush();
+  };
 
   function resultBadge(kind) {
     const labels = { fixed: "✓ Verified fixed", broken: "Still broken", passed: "✓ Works as expected" };
@@ -124,9 +262,6 @@
     const el = button("", "card", () => edit(card));
     const meta = node("span", null, "meta");
     meta.append(badge(card.category, options("category").find(o => o.name === card.category)?.color), node("span", "#" + card.id));
-    if (card.reply_count) {
-      meta.append(node("span", card.reply_count + (card.reply_count === 1 ? " reply" : " replies"), "reply-total"));
-    }
     el.append(meta, node("strong", card.title));
     if (card.description) el.append(node("span", card.description, "preview"));
     if (card.verdict) el.append(resultBadge(card.verdict));
@@ -155,7 +290,10 @@
       dragging = null;
       document.querySelectorAll(".over").forEach(lane => lane.classList.remove("over"));
     };
-    return el;
+    const container = node("article", null, "card-shell");
+    container.id = "card-" + card.id;
+    container.append(el, discussion(card));
+    return container;
   }
   const lanes = $("lanes");
   function columnStep() {
@@ -195,6 +333,9 @@
     $("summary").textContent = cards.length + " of " + board.cards.length + " cards";
     $("team").textContent = "Team (" + board.members.length + ")";
     $("labels").hidden = $("columns").hidden = !board.manager;
+    const focus = lanes.contains(document.activeElement) ? document.activeElement : null;
+    const ids = new Set(board.cards.map(c => c.id));
+    for (const id of conversations.keys()) if (!ids.has(id)) conversations.delete(id);
     lanes.replaceChildren(...board.columns.map(({name: status, color, description}) => {
       const lane = node("section", null, "lane");
       lane.style.setProperty("--dot", color);
@@ -224,6 +365,7 @@
       };
       return lane;
     }));
+    if (focus?.isConnected) focus.focus({ preventScroll: true });
     updateScrollControls();
   }
   const options = kind => board.options.filter(o => o.kind === kind);
@@ -373,83 +515,114 @@
       labels: [...checked("member-teams"), ...checked("member-tags")] },
       () => $("membership").close(), $("membership").querySelector(".feedback"));
   };
-  const replyForm = $("reply-form");
-  let threadRequest = 0;
-  function makeReply(card, reply) {
-    const item = node("article", null, "reply");
-    const header = node("div", null, "bar");
-    const author = reply.username ? "@" + reply.username : "Former member";
-    const date = new Date(reply.created_at);
-    const time = node("time", date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
-    time.dateTime = date.toISOString();
-    header.append(node("strong", author), time);
-    if (board.manager || reply.author === board.me) {
-      header.append(button("Delete", "remove-reply", () => {
-        if (confirm("Delete this reply?")) {
-          $("reply-feedback").classList.remove("posted");
-          mutate({ action: "remove_reply", cardId: card.id, replyId: reply.id }, null, $("reply-feedback"));
-        }
-      }));
+  // Keep each thread's DOM (including unsent text) across filters, moves and polling.
+  const conversations = new Map();
+  function discussion(card) {
+    let view = conversations.get(card.id);
+    if (!view) {
+      view = createThread(card.id);
+      conversations.set(card.id, view);
     }
-    item.append(header);
-    if (reply.kind !== "comment") item.append(resultBadge(reply.kind));
-    if (reply.message) item.append(node("p", reply.message));
-    return item;
+    view.update(card);
+    return view.root;
   }
-  async function loadReplies(card, before) {
-    const request = ++threadRequest;
-    const list = $("replies");
-    const older = $("older");
-    $("reply-count").textContent = card.reply_count || 0;
-    older.hidden = true;
-    if (!before) {
-      $("thread").scrollTop = 0;
-      list.replaceChildren(node("small", card.reply_count ? "Loading replies…" : "No replies yet."));
-      if (!card.reply_count) return;
+  function createThread(id) {
+    const root = $("thread-template").content.firstElementChild.cloneNode(true);
+    const get = selector => root.querySelector(selector);
+    const panel = get(".thread");
+    const toggle = get(".reply-toggle");
+    const composer = get("form");
+    const text = get("textarea");
+    const type = get("select");
+    const feedback = get(".feedback");
+    const older = get(".older");
+    const list = get(".replies");
+    panel.id = "thread-" + id;
+    toggle.setAttribute("aria-controls", panel.id);
+    toggle.title = "Show replies";
+    let revision, count, request = 0, loaded;
+    function makeReply(reply) {
+      const item = node("article", null, "reply");
+      const header = node("div", null, "bar");
+      const author = reply.username ? "@" + reply.username : "Former member";
+      const date = new Date(reply.created_at);
+      const time = node("time", date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+      time.dateTime = date.toISOString();
+      header.append(node("strong", author), time);
+      if (board.manager || reply.author === board.me) {
+        header.append(button("Delete", "remove-reply", () => {
+          if (confirm("Delete this reply?")) mutate({ action: "remove_reply", cardId: id, replyId: reply.id }, null, feedback);
+        }));
+      }
+      item.append(header);
+      if (reply.kind !== "comment") item.append(resultBadge(reply.kind));
+      if (reply.message) item.append(node("p", reply.message));
+      return item;
     }
-    try {
-      const { replies, more } = await api({ action: "list_replies", cardId: card.id, before });
-      if (request !== threadRequest || !$("editor").open) return;
-      if (!before) list.replaceChildren();
-      list.append(...replies.map(reply => makeReply(card, reply)));
-      older.hidden = !more;
-      older.textContent = "Show older replies";
-      older.onclick = () => loadReplies(card, replies.at(-1)?.id);
-    } catch (err) {
-      if (request !== threadRequest || !$("editor").open) return;
-      if (!before) list.replaceChildren();
-      older.hidden = false;
-      older.textContent = "Retry loading replies";
-      older.onclick = () => loadReplies(card, before);
+    async function load(before) {
+      const current = ++request;
+      older.hidden = true;
+      if (!before) {
+        loaded = revision;
+        list.replaceChildren(node("small", count ? "Loading replies…" : "No replies yet."));
+        if (!count) return;
+      }
+      try {
+        const { replies, more } = await api({ action: "list_replies", cardId: id, before });
+        if (current !== request || !board) return;
+        if (!before) list.replaceChildren();
+        list.append(...replies.map(makeReply));
+        older.hidden = !more;
+        older.textContent = "Show older replies";
+        older.onclick = () => load(replies.at(-1)?.id);
+      } catch (err) {
+        if (current !== request) return;
+        if (!before) list.replaceChildren(node("small", err.message));
+        older.hidden = false;
+        older.textContent = "Retry loading replies";
+        older.onclick = () => load(before);
+      }
     }
+    function expand(open) {
+      panel.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.title = open ? "Hide replies" : "Show replies";
+      if (open && loaded !== revision) load();
+    }
+    function update(card) {
+      count = card.reply_count || 0;
+      revision = [card.last_reply, count, board.manager].join("/");
+      toggle.querySelector("span").textContent = count + (count === 1 ? " reply" : " replies");
+      if (!panel.hidden && loaded !== revision) load();
+    }
+    toggle.onclick = () => expand(panel.hidden);
+    get(".reply-start").onclick = () => {
+      composer.hidden = false;
+      expand(true);
+      text.focus();
+    };
+    composer.onsubmit = async event => {
+      event.preventDefault();
+      if (busy) return;
+      const message = text.value.trim();
+      if (!message && type.value === "comment") {
+        feedback.textContent = "Write a reply or choose a test result.";
+        text.focus();
+        return;
+      }
+      const post = get("button[type=submit]");
+      text.disabled = type.disabled = post.disabled = true;
+      try {
+        await mutate({ action: "reply", cardId: id, kind: type.value, message }, () => {
+          composer.reset();
+          composer.hidden = true;
+          toggle.focus({ preventScroll: true });
+        }, feedback);
+      } finally { text.disabled = type.disabled = post.disabled = false; }
+    };
+    return { root, update, expand };
   }
-  replyForm.onsubmit = async event => {
-    event.preventDefault();
-    if (!editing || busy) return;
-    const message = $("reply-text").value.trim();
-    const kind = $("reply-kind").value;
-    $("reply-feedback").classList.remove("posted");
-    if (!message && kind === "comment") {
-      $("reply-feedback").textContent = "Write a reply or choose a test result.";
-      $("reply-text").focus();
-      return;
-    }
-    $("reply-text").disabled = $("reply-kind").disabled = true;
-    try {
-      await mutate({ action: "reply", cardId: editing.id, kind, message }, () => {
-        replyForm.reset();
-        $("reply-feedback").classList.add("posted");
-        $("reply-feedback").textContent = "Reply posted.";
-      }, $("reply-feedback"));
-    } finally {
-      $("reply-text").disabled = $("reply-kind").disabled = false;
-    }
-  };
-  $("editor").addEventListener("close", () => {
-    ++threadRequest;
-    $("replies").replaceChildren();
-    editing = null;
-  });
+  $("editor").addEventListener("close", () => { editing = null; });
   function edit(card, status = board.columns[0].name) {
     if (busy) return;
     editing = card;
@@ -468,12 +641,7 @@
       card?.priority || options("priority").find(o => o.name === "Normal")?.name, assignment, card?.targets || []);
     fields.status.required = true;
     fields.status.value = card?.status || status;
-    $("discussion").hidden = !card;
-    $("editor").classList.toggle("has-thread", !!card);
-    replyForm.reset();
-    $("reply-feedback").textContent = "";
     $("editor").showModal();
-    if (card) loadReplies(card);
   }
   form.onsubmit = event => {
     event.preventDefault();

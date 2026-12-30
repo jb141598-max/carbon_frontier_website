@@ -63,8 +63,24 @@ item("cf-menu-login").href="/login?return="+encodeURIComponent(
   location.pathname+location.search+location.hash
 );
 const signout=item("cf-menu-signout");
-if(signout) signout.addEventListener("click",()=>{
-  localStorage.removeItem("carbon-frontier-google-session-v1");
+if(signout) signout.addEventListener("click",async ()=>{
+  const key="carbon-frontier-google-session-v1";
+  const session=localStorage.getItem(key);
+  localStorage.removeItem(key);
+  try {
+    const registration=await navigator.serviceWorker?.getRegistration("/board");
+    if(registration?.scope===location.origin+"/board"){
+      const subscription=await registration.pushManager.getSubscription();
+      if(subscription){
+        const token=JSON.parse(session)?.idToken;
+        if(token)fetch("/api/team-board",{
+          method:"POST",keepalive:true,headers:{authorization:"Bearer "+token,"content-type":"application/json"},
+          body:JSON.stringify({action:"unsubscribe",endpoint:subscription.endpoint})
+        }).catch(()=>{});
+        await subscription.unsubscribe();
+      }
+    }
+  } catch {}
   window.location.assign("/login?return="+encodeURIComponent(location.pathname+location.search));
 });
 const accountLabel=item("cf-menu-user");
