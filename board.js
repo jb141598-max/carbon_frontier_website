@@ -180,7 +180,7 @@
     return chimeBuffer;
   }
 
-  // Audio needs a gesture in this tab before a background push can use it.
+  // A browser may require a gesture before it lets this tab play a chime.
   function unlockAudio() {
     if (!board || !Number(volume.value) || audio?.state === "running") return;
     try {
@@ -192,7 +192,7 @@
         // Warm the cache on the first gesture. Playback retries failed downloads.
         loadChime().catch(() => {});
       }
-      audio.resume().catch(() => { hint.textContent = "Allow sound for this site, then try Preview."; });
+      return audio.resume().catch(() => { hint.textContent = "Allow sound for this site, then try Preview."; });
     } catch { hint.textContent = "Audio is unavailable in this browser."; }
   }
   for (const event of ["pointerdown", "keydown", "click"]) {
@@ -235,15 +235,27 @@
     if (!board || !Number.isSafeInteger(id) || id <= lastNotice) return;
     lastNotice = id;
     if (isSupport && supportMuted) return;
-    chimeOnce(id, false);
+    chimeOnce(id, false, isSupport);
   }
-  function chimeOnce(id, test) {
-    if (!Number(volume.value) || audio?.state !== "running") return;
+  async function chimeOnce(id, test, isSupport = test) {
+    if (!Number(volume.value)) return;
+    const memberId = board.me;
+    if (audio?.state !== "running") {
+      // A Roblox test originates outside the browser. Try to resume on receipt.
+      // Drop a blocked chime instead of replaying it on a later unrelated click.
+      await Promise.race([unlockAudio(), new Promise(resolve => setTimeout(resolve, 1500))]);
+      if (!board || board.me !== memberId || (isSupport && supportMuted)) return;
+      if (audio?.state !== "running") {
+        hint.textContent = "Click Preview to enable sound in this tab.";
+        if (isSupport && support.open) supportStatus.textContent = "Alert received. Open Notification settings and click Preview to enable sound.";
+        return;
+      }
+    }
     // Coalesce push and polling, including when the same board is open in multiple tabs.
     const prefix = test ? "cf-support-test-" : "cf-chimed-";
     const key = prefix + board.me;
     const playOnce = () => {
-      if (!board || key !== prefix + board.me) return;
+      if (!board || key !== prefix + board.me || !Number(volume.value) || (isSupport && supportMuted)) return;
       try {
         const previous = localStorage.getItem(key);
         if (test ? previous === id : Number(previous) >= id) return;
