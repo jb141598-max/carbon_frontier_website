@@ -6,7 +6,7 @@
 <link rel="icon" href="/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=3">
-<script type="module" src="/releases.js?v=3"></script></head>
+<script type="module" src="/releases.js?v=4"></script></head>
 <body>
 <header class="bar"><div class="eyebrow"><img src="/favicon.png" alt="" width="30" height="30"> Carbon Frontier <span>Owner only</span></div><a href="/board">← Team board</a></header>
 <p id="feedback" role="status">Checking access…</p>
@@ -21,9 +21,9 @@
 <div class="pair"><label>Update name<input id="name" maxlength="80" required placeholder="Paid Alpha"></label>
 <label>Version<input id="version" maxlength="32" required placeholder="v1.0.0"></label></div>
 <h3>Release source</h3>
-<label><select id="source" aria-label="Release source"><option value="published">Latest published versions from Roblox</option><option value="local">Upload local place files</option></select></label>
+<label><select id="source" aria-label="Release source"><option value="latest">Latest published versions at launch</option><option value="published">Pin published versions now</option><option value="local">Upload local place files</option></select></label>
 <div id="published">
-<p>Scheduling locks in the latest published version of each selected place. Drafts and later updates stay out of this release.</p>
+<p id="source-note"></p>
 <label class="tick route"><input type="checkbox" id="use-world" checked>TestBuildWorld <span>→</span> BuildWorld</label>
 <label class="tick route"><input type="checkbox" id="use-menu" checked>TestMenu <span>→</span> Main Menu</label>
 <details><summary>Roblox permissions</summary><small>Grant <code>asset:read</code> and <code>legacy-asset:manage</code> to a server key with access to both test places. Set <code>CF_ROBLOX_READ_KEY</code> in Netlify Functions or grant both permissions to the publishing key.</small></details>
@@ -37,7 +37,7 @@
 </div>
 <label class="time-choice">Time zone<select id="time-zone" aria-describedby="time-help"></select></label>
 <small id="time-help">Switching zones converts the displayed time. It won’t move a scheduled release.</small>
-<div id="scheduled" hidden><h3 id="title"></h3><div id="targets"></div>
+<div id="scheduled" hidden><h3 id="title"></h3><p id="source-mode"></p><button type="button" id="switch-mode" hidden></button><div id="targets"></div>
 <p id="deadline"></p><div id="scheduled-times" class="times"></div><strong id="countdown"></strong><p id="outcome"></p></div>
 <fieldset id="timing">
 <div class="pair"><label><span id="when-label">Release time</span><input type="datetime-local" required id="when" aria-describedby="zone"></label>

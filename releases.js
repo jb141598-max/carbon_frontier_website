@@ -85,20 +85,25 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
   }
   function preview() {
     const manual=$("source").value==="local";
+    const latest=$("source").value==="latest";
+    $("source-note").textContent=latest ?
+      "Publish changes to your test places in Studio. At launch the scheduler checks again and uses the latest published builds. Drafts are excluded." :
+      "Scheduling locks in the versions published now. Later changes stay out of this release.";
     $("published").hidden=manual;
     $("uploads").hidden=!manual;
     $("approval").textContent=manual ? "I approve these files and their public destinations." :
-      "I approve releasing the selected test builds to their public destinations.";
+      latest ? "I approve releasing the latest versions published to the selected test places at launch." :
+      "I approve releasing the versions published now to their public destinations.";
     previewTime();
     $("effect").textContent=$("restart").checked ?
       "At release, new world joins pause. Active factories wait for a confirmed save before moving. Publishing starts on the next clock tick." :
       "Existing sessions stay on their current build. New world joins pause during publishing. Only use this for compatible updates.";
   }
   function render(changed) {
-    const {state:s,history,servers,configured,now}=data, p=s.plan, planned=p?.phase==="scheduled";
+    const {state:s,history,servers,configured,now}=data, p=s.plan, planned=p?.phase==="scheduled" && !p.resolvedAt;
     main.hidden=false;
     const importing=p?.phase==="importing", importFailed=p?.phase==="import_failed";
-    $("phase").textContent=importing?"Importing from Roblox":importFailed?"Import failed":p?.phase||"No release queued";
+    $("phase").textContent=p?.refreshing?"Fetching latest builds":p?.resolvedAt && p.phase==="scheduled"?"Ready to publish":importing?"Importing from Roblox":importFailed?"Import failed":p?.phase||"No release queued";
     $("gate").textContent=p && !importing && !importFailed && p.at<=now ? "Release hold" : ({open:"Open",pause:"Joins paused",maintenance:"Maintenance"})[s.gate];
     $("gate").className=$("gate").textContent==="Open"?"open":"";
     $("current").textContent=s.live?"Last published · "+s.live.name+" · "+s.live.version:"No publication recorded yet.";
@@ -119,14 +124,20 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
     if(changed && p) setTime(p.at+1800);
     if(p){
       $("title").textContent=p.name+" · "+p.version;
+      const follow=p.latestAtLaunch && !p.resolvedAt;
+      $("source-mode").textContent=p.sources ? (follow ?
+        "Latest at launch · The versions below are the initial snapshot. Later Studio publishes to these test places are included automatically." :
+        p.resolvedAt?"Launch versions confirmed":"Pinned · Later Studio publishes are excluded.") : "";
+      $("switch-mode").hidden=!planned || !p.sources || p.rollback || now>=p.at;
+      $("switch-mode").textContent=follow?"Pin the original versions":"Use latest at launch";
       $("targets").replaceChildren();
       if(importing || importFailed) for(const [k,v] of Object.entries(p.sources))
         entry("targets",staging[k]+" v"+v+" → "+destination[k],importing?"Downloading and verifying…":"Not scheduled");
-      for(const [k,f] of Object.entries(p.files)) entry("targets",f.name+" → "+destination[k],
+      if(!importFailed) for(const [k,f] of Object.entries(p.files)) entry("targets",f.name+" → "+destination[k],
         (p.results[k]?"Confirmed version "+p.results[k]+" · ":"")+"SHA-256 "+f.sha);
       showTimes("scheduled-times",p.at);
       $("deadline").textContent="Release time · "+p.notice+" · "+(p.restart?"Return after save":"Keep sessions");
-      $("outcome").textContent=importFailed ? p.error+" No public places changed. Clear this import to try again." :
+      $("outcome").textContent=p.refreshing?"Checking both the version history and files before publishing.":importFailed ? p.error+" No public places changed. Clear this import to try again." :
         importing ? "You can close this page. The countdown will start once all selected places are ready." : p.error||(!planned?"Keep joins paused until both public places are verified.":"");
     }
     document.querySelectorAll("[data-op]").forEach(b=>b.disabled=b.dataset.op===s.gate || ["publishing","failed"].includes(p?.phase));
@@ -191,12 +202,13 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
     const at=selectedTime();
     if(at===null) return feedback("Choose a valid release time.");
     if(data.state.plan) return change("postpone","Move this release to the following time?"+date(at),{at});
-    if($("source").value==="published"){
+    if($("source").value!=="local"){
+      const latestAtLaunch=$("source").value==="latest";
       const sources=Object.keys(staging).filter(k=>$("use-"+k).checked);
       if(!sources.length) return feedback("Select at least one test place.");
-      return change("schedule","Schedule the latest published versions for this time?"+date(at)+"\n\n"+
+      return change("schedule",(latestAtLaunch?"Use the latest published builds when launch starts, including later Studio publishes?":"Pin the versions published now for this release?")+date(at)+"\n\n"+
         sources.map(k=>staging[k]+" → "+destination[k]).join("\n"),
-        {at,sources,version:$("version").value,name:$("name").value,approved:$("approve").checked,
+        {at,sources,latestAtLaunch,version:$("version").value,name:$("name").value,approved:$("approve").checked,
           restart:$("restart").checked,notice:$("message").value});
     }
     const files=Object.keys(destination).map(k=>[k,$(k).files[0]]).filter(([,f])=>f);
@@ -206,6 +218,15 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
         restart:$("restart").checked,notice:$("message").value},files);
   };
   $("refresh").onclick=()=>refresh();
+  $("switch-mode").onclick=()=>{
+    const p=data.state.plan;
+    const latestAtLaunch=!p.latestAtLaunch;
+    const question=latestAtLaunch ?
+      "Include all later Studio publishes to the selected test places up to launch? The scheduler will verify the latest versions before publishing." :
+      "Use the original snapshot and ignore later publishes? "+sourceInfo(p.sources);
+    change("sourceMode",p.name+" · "+p.version+"\n"+question+date(p.at)+"\n\n"+
+      Object.keys(p.sources).map(k=>staging[k]+" → "+destination[k]).join("\n"),{latestAtLaunch,approved:true});
+  };
   $("now").onclick=()=>change("now","Start the release hold now and publish on the next clock tick?");
   $("cancel").onclick=()=>change("cancel",$("cancel").textContent+"?");
   $("resolve").onclick=()=>change("resolve","Have you verified both public versions in Roblox? This clears the failed job and leaves joins paused.",{reviewed:true});

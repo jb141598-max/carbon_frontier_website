@@ -102,3 +102,34 @@ test("imports and import failures never send countdowns or holds to Roblox",()=>
     assert.equal(reply.gate,"open");
   }
 });
+
+import {launchFiles} from "../netlify/functions/_shared/release-publish.mjs";
+
+test("latest at launch refreshes changed builds and rejects stale or incomplete snapshots",async()=>{
+  const data=Buffer.from('<roblox version="4"><Item class="Workspace"/></roblox>');
+  const original={name:"old.rbxlx",size:data.length,sha:hash(data),parts:[hash(data)]};
+  const plan={sources:{world:262,menu:20},files:{menu:original,world:original}};
+  const stored=new Map();
+  let world=264,menu=20;
+  const request=async url=>{
+    if(url.includes("/versions?")){
+      const path=new URL(url).pathname.slice("/assets/v1/".length);
+      const v=path.includes("98680981636145")?world:menu;
+      return Response.json({assetVersions:[{published:true,path:path+"/"+v},{published:false,path:path+"/"+(v+1)}]});
+    }
+    if(url.endsWith("/version/264")) return Response.json({location:"https://c0.rbxcdn.com/264"});
+    if(url==="https://c0.rbxcdn.com/264") return new Response(data);
+    return new Response(null,{status:403});
+  };
+  const load=()=>launchFiles(plan,{set:async(k,v)=>stored.set(k,v)},"mock",request);
+  const builds=await load();
+  assert.deepEqual(builds.sources,{world:264,menu:20});
+  assert.equal(builds.files.world.name,"TestBuildWorld-v264.rbxlx");
+  assert.equal(builds.files.menu,original);
+  assert.equal(stored.size,1);
+  world=261;
+  await assert.rejects(load(),/older test build/);
+  world=264; menu=21;
+  await assert.rejects(load(),/HTTP 403/);
+  assert.deepEqual(plan.sources,{world:262,menu:20});
+});

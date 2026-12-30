@@ -1,6 +1,6 @@
-import { ImportError,hash,placeExtension,importPlace } from "./release-sources.mjs";
+import { ImportError,latestPublished,hash,placeExtension,importPlace } from "./release-sources.mjs";
 import { getStore } from "@netlify/blobs";
-import { current,save,partSize,places,readingKey,validFile } from "./releases.mjs";
+import { current,save,partSize,places,readingKey,validFile,dispatch } from "./releases.mjs";
 
 export const filesStore=()=>getStore({name:"cf-release-private",consistency:"strong"});
 export {hash};
@@ -76,12 +76,59 @@ async function prepareRelease(db,revision,state,store,now) {
   await save(db,claim,state,p.phase==="scheduled"?"scheduled":"import failed");
 }
 
+// Resolve both places once at the start of the launch. The publisher only
+// receives a complete, immutable pair, even if Studio publishes again mid-job.
+export async function launchFiles(plan,store,key,request=fetch) {
+  const targets=Object.keys(plan.sources);
+  const sources=await latestPublished(targets,key,request);
+  const files={};
+  for(const target of targets) {
+    if(sources[target]<plan.sources[target]) throw new ImportError("Roblox returned an older test build. Check version history.");
+    const file=sources[target]===plan.sources[target] ? plan.files[target] :
+      await importPlace(store,target,sources[target],key,request);
+    if(!validFile(file)) throw new ImportError("Missing or invalid test build.");
+    files[target]=file;
+  }
+  return {sources,files};
+}
+
+async function refreshAtLaunch(db,revision,state,store,now) {
+  const p=state.plan;
+  p.phase="publishing";
+  p.refreshing=true;
+  p.started=now;
+  const claim=await save(db,revision,state,"checking latest published versions");
+  if(!claim) return;
+  let builds;
+  try {
+    builds=await launchFiles(p,store,readingKey());
+  } catch(error) {
+    p.phase="import_failed";
+    delete p.refreshing;
+    p.error=error instanceof ImportError ? error.message : "Could not verify the latest test places at launch.";
+    await save(db,claim,state,"launch import failed");
+    return;
+  }
+  delete p.refreshing;
+  Object.assign(p,builds,{phase:"scheduled",resolvedAt:Math.floor(Date.now()/1000)});
+  const ready=await save(db,claim,state,"locked launch versions");
+  // Give publishing its own worker time budget. Cron retries a missed dispatch.
+  if(ready) await dispatch(ready).catch(()=>{});
+}
+
 export async function processRelease(db,revision,store,key,send=publishFile) {
   const row=await current(db);
   const {state}=row,p=state.plan,now=Math.floor(Date.now()/1000);
   if(!key || row.revision!==revision) return;
   if(p?.phase==="importing") return prepareRelease(db,revision,state,store,now);
+  if(p?.phase==="publishing" && p.refreshing && now-p.started>=960) {
+    p.phase="import_failed";
+    delete p.refreshing;
+    p.error="The launch import timed out.";
+    return save(db,revision,state,"launch import timed out");
+  }
   if(p?.phase!=="scheduled" || now<p.at) return;
+  if(p.latestAtLaunch===true && !p.resolvedAt) return refreshAtLaunch(db,revision,state,store,now);
   p.phase="publishing";
   p.started=now;
   let rev=await save(db,revision,state,"publishing");

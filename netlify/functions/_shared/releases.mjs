@@ -86,6 +86,8 @@ export async function ownerRelease(db,viewer,profile,b) {
     const previous=op==="rollback" ? state.previous : null;
     if(op==="rollback" && !previous) return invalid("No previous release files available.");
     const pull=op==="schedule" && b.sources!==undefined;
+    if(b.latestAtLaunch!==undefined && (!pull || typeof b.latestAtLaunch!=="boolean"))
+      return invalid("Only Roblox test places support refreshing at launch.");
     if(pull && b.files!==undefined) return invalid("Choose either published versions or local uploads.");
     const files=pull ? {} : previous?.files || b.files;
     if(!pull && (!files || !Object.keys(files).length || !Object.keys(files).every(k=>Object.hasOwn(places,k) && validFile(files[k]))))
@@ -104,10 +106,17 @@ export async function ownerRelease(db,viewer,profile,b) {
         return invalid(error instanceof ImportError ? error.message : "Could not verify published versions with Roblox. Try again.");
       }
       if(b.at<=seconds()) return invalid("Choose a later release time.");
+      state.plan.latestAtLaunch=b.latestAtLaunch===true;
       state.plan.phase="importing";
       action="queued import";
     }
+  } else if(op==="sourceMode") {
+    if(p?.phase!=="scheduled" || now>=p.at || p.rollback || !p.sources || p.resolvedAt) return conflict();
+    if(b.approved!==true || typeof b.latestAtLaunch!=="boolean") return invalid("Confirm the release source.");
+    p.latestAtLaunch=b.latestAtLaunch;
+    action=p.latestAtLaunch?"use latest at launch":"pin scheduled versions";
   } else if(op==="postpone" || op==="now" || op==="cancel") {
+    if(p?.resolvedAt) return conflict();
     if(!p || (p.phase!=="scheduled" && !(op==="cancel" && ["importing","import_failed"].includes(p.phase)))) return conflict();
     if(op==="postpone" && (!validTime(b.at,now) || b.at<=p.at)) return invalid("Choose a later time.");
     if(op==="cancel") state.plan=null;
