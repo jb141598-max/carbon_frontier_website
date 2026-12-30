@@ -1,18 +1,14 @@
+import { changeStaffRole } from "./_shared/staff-roles.mjs";
 import { resolveIdentity } from "./_shared/profiles.mjs";
 import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
-  ASSIGNABLE_ROLES,
-  canActorManageTarget,
   createAccessPayload,
   ensureConfiguredOwners,
   findRole,
-  getConfiguredOwnerAccounts,
   insertAuditEntry,
-  isValidEmail,
   json,
   loadAccessState,
-  normalizeEmail,
   verifyGoogleRequest,
   verifyMutationOrigin,
 } from "./_shared/wiki-security.mjs";
@@ -29,7 +25,12 @@ async function loadPayload(account, includeManagementData = false) {
     const state = await loadAccessState(client, {
       includeAudit: includeManagementData,
     });
-    return createAccessPayload(state, account, { includeManagementData });
+    const payload = createAccessPayload(state, account, { includeManagementData });
+    if (payload.viewer.isAssignedStaff) {
+      const { rows } = await client.query("SELECT staff_role,name,color FROM cf_board_options WHERE staff_role IS NOT NULL");
+      payload.staffRoles = Object.fromEntries(rows.map(({ staff_role, name, color }) => [staff_role, { name, color }]));
+    }
+    return payload;
   } finally {
     client.release();
   }
@@ -79,77 +80,14 @@ async function mutateAccess(account, body) {
       return { status: 200 };
     }
 
-    if (body?.action === "upsert_member") {
-      const targetEmail = await resolveIdentity(client, body?.email);
-      const nextRole = String(body?.role || "").trim().toLowerCase();
-      const previousRole = findRole(state, targetEmail);
-
-      if (!isValidEmail(targetEmail)) {
-        return { status: 400, error: "Enter a valid email address." };
-      }
-      if (!ASSIGNABLE_ROLES.has(nextRole)) {
-        return { status: 400, error: "Choose Admin or Wiki Editor." };
-      }
-      if (previousRole === "owner" || getConfiguredOwnerAccounts().has(targetEmail)) {
-        return {
-          status: 403,
-          error: "Owner access is controlled by the protected owner configuration.",
-        };
-      }
-      if (nextRole === "admin" && actorRole !== "owner") {
-        return { status: 403, error: "Only an owner can add or change an admin." };
-      }
-      if (!canActorManageTarget(actorRole, previousRole)) {
-        return { status: 403, error: "You do not have permission to change this member." };
-      }
-
-      await client.query(
-        `INSERT INTO wiki_members (email, role, assigned_at, assigned_by_email)
-         VALUES ($1, $2, NOW(), $3)
-         ON CONFLICT (email) DO UPDATE
-         SET role = EXCLUDED.role,
-             assigned_at = CASE
-               WHEN wiki_members.role = EXCLUDED.role THEN wiki_members.assigned_at
-               ELSE NOW()
-             END,
-             assigned_by_email = EXCLUDED.assigned_by_email`,
-        [targetEmail, nextRole, account.email]
-      );
-      await insertAuditEntry(client, {
-        action: previousRole ? "member_role_changed" : "member_added",
-        actorEmail: account.email,
-        targetEmail,
-        details: { previousRole, nextRole },
-      });
+    if (body?.action === "upsert_member" || body?.action === "remove_member") {
+      const targetEmail = await resolveIdentity(client, body.email);
+      const nextRole = body.action === "remove_member" ? null : String(body.role || "").trim().toLowerCase();
+      const result = await changeStaffRole(client, state, account.email, targetEmail, nextRole);
+      if (result.error) return result;
       await client.query("COMMIT");
       committed = true;
-      return { status: 200 };
-    }
-
-    if (body?.action === "remove_member") {
-      const targetEmail = await resolveIdentity(client, body?.email);
-      const previousRole = findRole(state, targetEmail);
-
-      if (!isValidEmail(targetEmail) || !previousRole) {
-        return { status: 404, error: "That assigned wiki member was not found." };
-      }
-      if (previousRole === "owner" || getConfiguredOwnerAccounts().has(targetEmail)) {
-        return { status: 403, error: "Owners cannot be removed from the wiki access panel." };
-      }
-      if (!canActorManageTarget(actorRole, previousRole)) {
-        return { status: 403, error: "You do not have permission to remove this member." };
-      }
-
-      await client.query("DELETE FROM wiki_members WHERE email = $1", [targetEmail]);
-      await insertAuditEntry(client, {
-        action: "member_removed",
-        actorEmail: account.email,
-        targetEmail,
-        details: { previousRole, nextRole: null },
-      });
-      await client.query("COMMIT");
-      committed = true;
-      return { status: 200 };
+      return result;
     }
 
     return { status: 400, error: "Unknown wiki access action." };

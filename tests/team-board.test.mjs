@@ -10,6 +10,7 @@ function stub(role, staff = false, wikiRole = "wiki_editor") {
   const member = { ...profile, labels: [], board_role: role };
   return {
     async query(sql) {
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [] };
       if (sql.includes("FROM wiki_settings")) return { rows: [{ visibility: "public", editing_mode: "open" }] };
       if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: wikiRole }] : [] };
       if (sql.includes("AS unread,max(id) AS latest FROM cf_notifications")) return { rows: [{ unread: 0 }] };
@@ -279,11 +280,11 @@ test("board managers can create and grant custom roles without granting administ
       created = args;
       return { rows: [{id: 6}] };
     }
-    if (sql.startsWith("SELECT name FROM cf_board_options")) {
+    if (sql.startsWith("SELECT name,id,staff_role FROM cf_board_options")) {
       assert.match(sql, /kind='role'/);
       return { rows: args[0] === add.name ? [{ name: add.name }] : [] };
     }
-    if (sql.startsWith("SELECT email FROM cf_profiles")) return { rows: [{email:"new@example.test"}] };
+    if (sql.startsWith("SELECT email,board_role FROM cf_profiles")) return { rows: [{email:"new@example.test"}] };
     if (sql.startsWith("UPDATE cf_profiles SET board_role")) {
       assigned = args;
       return {rows:[]};
@@ -297,4 +298,48 @@ test("board managers can create and grant custom roles without granting administ
   assert.equal((await run({...grant,role:"Unknown"})).status,400);
   assert.equal((await run(grant)).status,200);
   assert.deepEqual(assigned,[add.name,"new@example.test"]);
+});
+
+function staffClient(actorRole) {
+  const client = stub(null, true, actorRole);
+  const query = client.query;
+  const roles = ["owner", "admin", "wiki_editor"].map((staff_role, index) =>
+    ({ id: index + 1, version: 1, name: "Renamed " + index, staff_role, kind: "role" }));
+  const writes = [];
+  client.query = async (sql, args) => {
+    if (sql.startsWith("SELECT name,id,staff_role")) return { rows: roles.filter(o => o.name === args[0]) };
+    if (sql.includes("FROM cf_board_options")) return { rows: roles };
+    if (sql.startsWith("SELECT email,board_role")) return { rows: [{ email: "other@example.test" }] };
+    if (/^\s*(INSERT|UPDATE|DELETE)/.test(sql)) {
+      writes.push({ sql, args });
+      return { rows: [{ id: 1 }] };
+    }
+    return query(sql, args);
+  };
+  return { roles, writes, run: body => boardRequest(client, account, false, body) };
+}
+
+test("renamed Owner stays protected and only the owner can edit its appearance", async () => {
+  const { run, roles, writes } = staffClient("owner");
+  const edit = { ...roles[0], action: "edit_option", name: "Studio lead", staff_role: null, color: "#aabbcc" };
+  assert.equal((await run({ ...edit, action: "delete_option" })).status, 403);
+  assert.equal((await run({ action: "grant", roleId: 1, role: roles[0].name, username: "Other" })).status, 403);
+  assert.equal((await staffClient("admin").run(edit)).status, 403);
+  assert.equal((await run(edit)).status, 200);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].sql, /^UPDATE cf_board_options SET name/);
+});
+
+test("staff grants use stored permissions, enforce hierarchy and record a wiki audit entry", async () => {
+  const { run, roles, writes } = staffClient("admin");
+  const grant = { action: "grant", username: "Other", role: roles[2].name, staff_role: "admin" };
+  assert.equal((await run(grant)).status, 409);
+  assert.equal((await run({ ...grant, roleId: 2, role: roles[1].name })).status, 403);
+  assert.equal((await run({ action: "restore_staff_role", staffRole: "admin" })).status, 403);
+  assert.equal(writes.length, 0);
+  assert.equal((await run({ ...grant, roleId: 3 })).status, 200);
+  assert.deepEqual(writes.find(w => w.sql.includes("INSERT INTO wiki_members")).args,
+    ["other@example.test", "wiki_editor", account.email]);
+  assert.ok(writes.some(w => w.sql.includes("INSERT INTO wiki_audit_log")));
+  assert.deepEqual(writes.find(w => w.sql.includes("SET board_role")).args, [null, "other@example.test"]);
 });

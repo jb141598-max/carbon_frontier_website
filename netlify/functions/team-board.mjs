@@ -1,3 +1,4 @@
+import { changeStaffRole } from "./_shared/staff-roles.mjs";
 import { getDatabase } from "@netlify/database";
 import { createViewer, findRole, json, loadAccessState, verifyGoogleRequest, verifyMutationOrigin } from "./_shared/wiki-security.mjs";
 import { usernameOf, usernameError, nameTaken, displayName } from "./_shared/profiles.mjs";
@@ -39,37 +40,83 @@ async function team(client, state, manager) {
      FROM cf_profiles p WHERE board_role IS NOT NULL OR email=ANY($1::text[])
      ORDER BY lower(username),id`, [state.members.map(member => member.email)]
   );
-  return result.rows.map(row => ({
-    id: row.id, username: displayName(row), labels: row.labels, labelsVersion: row.labels_version,
-    role: findRole(state, row.email) || row.board_role,
-    ...(manager && !row.hide_email ? { email: row.email } : {}),
-    ...(manager && row.board_role ? { grant: row.board_role } : {}),
-  }));
+  return result.rows.map(row => {
+    const staffRole = findRole(state, row.email);
+    return {
+      id: row.id, username: displayName(row), labels: row.labels, labelsVersion: row.labels_version,
+      staffRole, role: staffRole || row.board_role,
+      ...(manager && !row.hide_email ? { email: row.email } : {}),
+    };
+  });
 }
 
-async function manage(client, state, body) {
+async function changeMembership(client, state, actor, body) {
+  let role, target;
   if (body.action === "revoke") {
-    const result = await client.query(
-      "UPDATE cf_profiles SET board_role=NULL WHERE id::text=$1 AND board_role IS NOT NULL RETURNING id",
-      [String(body.id)]
-    );
-    if (!result.rows.length) return error("That membership no longer exists.", 404);
+    target = (await client.query("SELECT email,board_role FROM cf_profiles WHERE id::text=$1 FOR UPDATE", [String(body.id)])).rows[0];
   } else {
     const username = usernameOf(String(body.username || "").replace(/^@/, ""));
     if (!username || typeof body.role !== "string" || !body.role.trim() || body.role.length > 40) {
       return error("Choose a username and a team role.");
     }
-    const role = (await client.query(
-      "SELECT name FROM cf_board_options WHERE kind='role' AND lower(name)=lower($1)", [body.role.trim()]
+    role = (await client.query(
+      "SELECT name,id,staff_role FROM cf_board_options WHERE kind='role' AND lower(name)=lower($1) FOR SHARE", [body.role.trim()]
     )).rows[0];
     if (!role) return error("Choose a current board role.");
-    const result = await client.query("SELECT email FROM cf_profiles WHERE lower(username)=lower($1)", [username]);
-    const email = result.rows[0]?.email;
-    if (!email) return error("No account found. Ask them to set their username in Menu.", 404);
-    if (findRole(state, email)) return error("That person already has access through their wiki role.");
-    await client.query("UPDATE cf_profiles SET board_role=$1 WHERE email=$2", [role.name, email]);
+    if (role.staff_role === "owner") return error("Owner access is protected.", 403);
+    // A stale dropdown or old board client must never silently promote a member.
+    if ((role.staff_role || body.roleId != null) && role.id !== body.roleId) return error("Choose this role again.", 409);
+    target = (await client.query("SELECT email,board_role FROM cf_profiles WHERE lower(username)=lower($1) FOR UPDATE", [username])).rows[0];
   }
+  if (!target) return error("No account found. Ask them to set their username in Menu.", 404);
+  const previous = findRole(state, target.email);
+  if (!role && !previous && !target.board_role) return error("That membership no longer exists.", 404);
+  if (previous === "owner") return error("Owner access is protected.", 403);
+  if ((body.previousStaff || null) !== previous) return error("Their wiki access changed. Refresh the team first.", 409);
+  if (previous || role?.staff_role) {
+    const result = await changeStaffRole(client, state, actor.email, target.email, role?.staff_role || null);
+    if (result.error) return error(result.error, result.status);
+  }
+  await client.query("UPDATE cf_profiles SET board_role=$1 WHERE email=$2",
+    [role && !role.staff_role ? role.name : null, target.email]);
   return json({ ok: true });
+}
+
+const staffDefaults = new Map([
+  ["admin", ["Admin", "#ffbf69"]],
+  ["wiki_editor", ["Wiki Editor", "#83e3b8"]],
+]);
+
+async function manageRoles(client, account, body) {
+  return transaction(client, async () => {
+    await client.query("SELECT id FROM wiki_settings WHERE id=1 FOR UPDATE");
+    const state = await loadAccessState(client);
+    const actor = createViewer(state, account);
+    if (!actor.canManageEditors) return error("Only owners and admins can manage access.", 403);
+    if (body.action === "grant" || body.action === "revoke") return changeMembership(client, state, actor, body);
+    if (body.action === "restore_staff_role") {
+      const defaults = staffDefaults.get(body.staffRole);
+      if (!defaults) return error("Choose a removable staff role.");
+      if (body.staffRole === "admin" && !actor.canManageAdmins) return error("Only owners can restore Admin.", 403);
+      await client.query(
+        "INSERT INTO cf_board_options(kind,staff_role,name,color) VALUES ('role',$1,$2,$3) ON CONFLICT (staff_role) DO NOTHING",
+        [body.staffRole, ...defaults]
+      );
+      return json({ ok: true });
+    }
+    const { rows } = await client.query("SELECT * FROM cf_board_options WHERE kind='role' ORDER BY id FOR UPDATE");
+    const current = rows.find(o => o.id === body.id && o.version === body.version);
+    if (body.action !== "add_option" && !current) return error("This role changed. Reopen Manage roles.", 409);
+    const key = body.action === "add_option" ? null : current.staff_role;
+    if (key && key !== "wiki_editor" && !actor.canManageAdmins) return error("Only owners can edit this role.", 403);
+    if (body.action === "delete_option") {
+      if (key === "owner") return error("Owner cannot be deleted.", 403);
+      if (!key && rows.filter(o => !o.staff_role).length === 1) return error("Keep at least one regular team role.");
+      await client.query("DELETE FROM cf_board_options WHERE id=$1", [current.id]);
+      return json({ ok: true });
+    }
+    return manageOption(client, body, key);
+  });
 }
 
 const columnActions = new Set(["add_column", "edit_column", "delete_column", "reorder_columns"]);
@@ -129,7 +176,7 @@ async function transaction(client, work) {
   }
 }
 
-async function manageOption(client, { action, kind, id, version, name, color }) {
+async function manageOption(client, { action, kind, id, version, name, color }, staffRole = null) {
   if (!["team", "tag", "category", "priority", "role"].includes(kind)) return error("Choose a label type.");
   if (action !== "add_option" && (!validId(id) || !validId(version))) return error("Choose a current label.");
   const stale = () => error("This label changed. Reopen Labels and try again.", 409);
@@ -139,7 +186,6 @@ async function manageOption(client, { action, kind, id, version, name, color }) 
         "SELECT id,version FROM cf_board_options WHERE kind=$1 ORDER BY id FOR UPDATE", [kind]
       );
       if (!rows.some(o => o.id === id && o.version === version)) return stale();
-      if (rows.length === 1 && kind === "role") return error("Keep at least one board role.");
       if (rows.length === 1 && ["category","priority"].includes(kind)) {
         return error("Keep at least one card category and one priority.");
       }
@@ -150,8 +196,10 @@ async function manageOption(client, { action, kind, id, version, name, color }) 
   }
   name = typeof name === "string" && name.trim().replace(/\s+/g, " ");
   if (!name || name.length > 40 || name.includes("\0")) return error("Use a label name between 1 and 40 characters.");
-  if (kind === "role" && /^(owner|admin|administrator|wikieditor)$/i.test(name.replace(/[\s_-]/g, ""))) {
-    return error("That name is reserved for wiki staff.");
+  if (kind === "role") {
+    const reserved = new Map([["owner","owner"],["admin","admin"],["administrator","admin"],["wikieditor","wiki_editor"]]);
+    const key = reserved.get(name.toLowerCase().replace(/[\s_-]/g, ""));
+    if (key && key !== staffRole) return error("That name is reserved for wiki staff.");
   }
   if (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color)) return error("Choose a valid color.");
   const result = action === "add_option"
@@ -341,8 +389,9 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   if (["list_replies", "reply", "remove_reply"].includes(body?.action)) {
     return cardReplies(client, body, profile.id, manager, alerts);
   }
-  if (body?.action === "grant" || body?.action === "revoke") {
-    return manager ? manage(client, state, body) : error("Only owners and admins can manage access.", 403);
+  if (["grant","revoke","restore_staff_role"].includes(body?.action) ||
+      (body?.kind === "role" && ["add_option","edit_option","delete_option"].includes(body.action))) {
+    return manager ? manageRoles(client, account, body) : error("Only owners and admins can manage access.", 403);
   }
   if (columnActions.has(body?.action)) {
     return manager ? manageColumn(client, body, alerts) : error("Only owners and admins can manage columns.", 403);
@@ -374,7 +423,7 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   const { unread, latest } = (await client.query(
     "SELECT count(*)::int AS unread,max(id) AS latest FROM cf_notifications WHERE recipient=$1 AND NOT is_read", [profile.id]
   )).rows[0];
-  return json({ me: profile.id, unread, latest, manager, members, options, columns, cards: rows.flatMap(row => row.cards) });
+  return json({ me: profile.id, unread, latest, manager, owner: viewer.canManageAdmins, members, options, columns, cards: rows.flatMap(row => row.cards) });
 }
 
 export default async function handler(request) {
@@ -404,7 +453,7 @@ export default async function handler(request) {
     if (["cf_board_columns_name_key","cf_column_name"].includes(err.constraint)) {
       return error("That column name is already in use.", 409);
     }
-    if (err.constraint === "cf_member_role") {
+    if (["cf_member_role","cf_staff_membership"].includes(err.constraint)) {
       return error(body?.action === "delete_option" ? "Reassign members using this role before deleting it."
         : "That role changed. Refresh the board and try again.", 409);
     }

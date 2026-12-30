@@ -1049,6 +1049,7 @@
     </div>
 
     <script src="/testing-sync.js"></script>
+    <script src="/wiki-staff-roles.js?v=1"></script>
     <script>
       const AUTH_STORAGE_KEY = "carbon-frontier-google-session-v1";
       const WIKI_ACCESS_ENDPOINTS = [
@@ -1149,7 +1150,6 @@
         memberForm: document.getElementById("member-form"),
         memberEmailInput: document.getElementById("member-email-input"),
         memberRoleSelect: document.getElementById("member-role-select"),
-        adminRoleOption: document.getElementById("admin-role-option"),
         saveMemberButton: document.getElementById("save-member-button"),
         memberList: document.getElementById("member-list"),
         accessFeedback: document.getElementById("access-feedback"),
@@ -1327,7 +1327,7 @@
       }
 
       function roleLabel(role) {
-        return ROLE_LABELS[role] || "Signed in";
+        return wikiState.access?.staffRoles?.[role]?.name || ROLE_LABELS[role] || "Signed in";
       }
 
       function openAccountMenu() {
@@ -1736,6 +1736,7 @@
         if (viewer.role) {
           elements.viewerRoleBadge.textContent = roleLabel(viewer.role);
           elements.viewerRoleBadge.dataset.role = viewer.role;
+          elements.viewerRoleBadge.style.color = access.staffRoles?.[viewer.role]?.color || "";
         }
 
         elements.viewerAccessTitle.textContent = viewer.canEdit
@@ -1752,11 +1753,8 @@
           elements.editingSelect.value = settings.editingMode;
           elements.reviewModeSelect.value = settings.reviewMode || "immediate";
           syncPrivacyControls();
-          elements.adminRoleOption.hidden = !viewer.canManageAdmins;
-          if (!viewer.canManageAdmins && elements.memberRoleSelect.value === "admin") {
-            elements.memberRoleSelect.value = "wiki_editor";
-          }
           renderMembers();
+          window.renderWikiRoles(access, elements, ROLE_LABELS);
         }
 
         elements.accessPanel.hidden = false;
@@ -1821,7 +1819,7 @@
         } catch (error) {
           setFeedback(error instanceof Error ? error.message : "The change could not be saved.", true);
         } finally {
-          elements.saveMemberButton.disabled = false;
+          elements.saveMemberButton.disabled = elements.memberRoleSelect.disabled;
           elements.saveSettingsButton.disabled = false;
         }
       }

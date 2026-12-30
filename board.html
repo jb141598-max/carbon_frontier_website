@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=8">
+  <link rel="stylesheet" href="/board.css?v=9">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=8"></script>
+  <script defer src="/board.js?v=9"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -180,13 +180,14 @@
       <select id="label-kind">
         <option value="team">Team categories</option>
         <option value="tag">Member tags</option>
-        <option value="role">Board roles</option>
+        <option value="role">Team &amp; wiki roles</option>
         <option value="category">Card categories</option>
         <option value="priority">Card priorities</option>
       </select>
     </label>
     <small id="label-help"></small>
     <div id="label-list"></div>
+    <div id="restore-roles" class="choices"></div>
     <form id="label-form">
       <div class="label-fields">
         <label>Name<input id="label-name" required maxlength="40"></label>
@@ -221,7 +222,7 @@
     </form>
     <p class="feedback" role="alert"></p>
     <div id="members"></div>
-    <small id="access-note">Board roles do not grant wiki privileges. Wiki staff automatically have access.</small>
+    <small id="access-note">Staff roles include wiki access. Switching to a regular team role removes staff permissions. Only owners can assign Admin.</small>
   </dialog>
 </body>
 </html>
