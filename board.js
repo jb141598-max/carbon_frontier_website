@@ -2,8 +2,6 @@
   "use strict";
   const $ = id => document.getElementById(id);
   const key = "carbon-frontier-google-session-v1";
-  const phases = ["Backlog","In progress","In review","Done"];
-  const colors = ["#aca9bc","#5cafff","#ffba57","#61d796"];
   const form = $("card-form");
   const fields = form.elements;
   const main = document.querySelector("main");
@@ -53,6 +51,7 @@
     try {
       const next = await api();
       if (current !== sequence) return;
+      const columnsChanged = JSON.stringify(next.columns) !== JSON.stringify(board?.columns);
       const changed = JSON.stringify(next) !== JSON.stringify(board);
       board = next;
       $("notice").textContent = "";
@@ -60,6 +59,16 @@
       if (changed) {
         render();
         if ($("people").open) renderMembers();
+        if (!board.manager) $("column-dialog").close();
+        else if (columnsChanged && $("column-dialog").open) renderColumns();
+        if (columnsChanged) {
+          const selected = fields.status.value;
+          fields.status.replaceChildren(...board.columns.map(c => new Option(c.name, c.name)));
+          if ($("editor").open) {
+            fields.status.value = selected;
+            if (!fields.status.value) form.querySelector(".feedback").textContent = "This column changed. Choose another status.";
+          }
+        }
       }
     } catch (err) {
       if (current === sequence) $("notice").textContent = err.message;
@@ -71,7 +80,7 @@
     ++sequence;
     const feedback = document.querySelector("dialog[open] .feedback") || $("notice");
     feedback.textContent = "";
-    const buttons = Array.from(document.querySelectorAll("dialog[open] button"));
+    const buttons = Array.from(document.querySelectorAll("dialog[open] button:enabled"));
     buttons.forEach(b => b.disabled = true);
     try {
       await api(data);
@@ -122,9 +131,10 @@
     );
     $("summary").textContent = cards.length + " of " + board.cards.length + " cards";
     $("team").textContent = "Team (" + board.members.length + ")";
-    $("lanes").replaceChildren(...phases.map((status, i) => {
+    $("columns").hidden = !board.manager;
+    $("lanes").replaceChildren(...board.columns.map(({name: status, color}) => {
       const lane = node("section", null, "lane");
-      lane.style.setProperty("--dot", colors[i]);
+      lane.style.setProperty("--dot", color);
       const list = cards.filter(c => c.status === status);
       const head = node("div", null, "lane-head");
       const add = button("+", "add", () => edit(null, status));
@@ -154,8 +164,7 @@
     $("filter").add(new Option(category));
     fields.category.add(new Option(category));
   }
-  for (const status of phases) fields.status.add(new Option(status));
-  function edit(card, status = phases[0]) {
+  function edit(card, status = board.columns[0].name) {
     if (busy) return;
     editing = card;
     const creator = card && member(card.creator);
@@ -169,6 +178,7 @@
     fields.description.value = card?.description || "";
     fields.category.value = card?.category || $("filter").value || "Task";
     fields.priority.value = card?.priority || "Normal";
+    fields.status.required = true;
     fields.status.value = card?.status || status;
     fields.assignee.value = card ? member(card.assignee)?.id || "" :
       $("mine").getAttribute("aria-pressed") === "true" ? board.me : "";
@@ -188,6 +198,62 @@
     if (editing && confirm("Delete card #" + editing.id + " permanently?")) {
       mutate({ action: "delete", id: editing.id, version: editing.version }, () => $("editor").close());
     }
+  };
+  const columnForm = $("column-form");
+  let selectedColumn;
+  function showColumnForm(column = null, deleting = false) {
+    selectedColumn = column;
+    columnForm.querySelector(".feedback").textContent = "";
+    $("column-title").textContent = deleting ? "Delete column?" : column ? "Edit column" : "Manage columns";
+    $("column-list").hidden = !!column;
+    $("column-details").hidden = $("column-name").disabled = deleting;
+    $("column-removal").hidden = !deleting;
+    $("column-cancel").hidden = !column;
+    $("column-name").value = column?.name || "";
+    $("dot-color").value = column?.color || "#c5a7ff";
+    $("column-submit").textContent = deleting ? "Delete column" : column ? "Save changes" : "Add column";
+    $("move-target").disabled = true;
+    if (deleting) {
+      const count = board.cards.filter(card => card.status === column.name).length;
+      $("delete-summary").textContent = count
+        ? `“${column.name}” contains ${count} ${count === 1 ? "card" : "cards"}. Choose where to move them before deleting this column.`
+        : `Remove the empty column “${column.name}”?`;
+      $("move-target").replaceChildren(new Option("Choose a column", ""),
+        ...board.columns.filter(c => c.id !== column.id).map(c => new Option(c.name, c.id)));
+      $("move-target").required = count > 0;
+      $("move-label").hidden = $("move-target").disabled = !count;
+    }
+  }
+  function renderColumns() {
+    $("column-list").replaceChildren(...board.columns.map(column => {
+      const row = node("div", null, "column-row");
+      const dot = node("span", null, "column-dot");
+      dot.style.backgroundColor = column.color;
+      const editButton = button("Edit", "", () => {
+        showColumnForm(column);
+        $("column-name").focus();
+      });
+      const remove = button("Delete", "delete-column", () => showColumnForm(column, true));
+      remove.disabled = board.columns.length === 1;
+      if (remove.disabled) remove.title = "The board needs at least one column.";
+      row.append(dot, node("strong", column.name), editButton, remove);
+      return row;
+    }));
+  }
+  $("columns").onclick = () => {
+    renderColumns();
+    showColumnForm();
+    $("column-dialog").showModal();
+  };
+  $("column-cancel").onclick = () => showColumnForm();
+  columnForm.onsubmit = event => {
+    event.preventDefault();
+    const { id, version } = selectedColumn || {};
+    const data = $("column-removal").hidden
+      ? { action: id ? "edit_column" : "add_column", id, version,
+          name: $("column-name").value, color: $("dot-color").value }
+      : { action: "delete_column", id, version, destination: Number($("move-target").value) || null };
+    mutate(data, () => showColumnForm());
   };
   function renderMembers() {
     $("grant").hidden = $("access-note").hidden = !board.manager;

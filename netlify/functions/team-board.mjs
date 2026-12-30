@@ -64,6 +64,52 @@ async function manage(client, state, body) {
   return json({ ok: true });
 }
 
+const columnActions = new Set(["add_column", "edit_column", "delete_column"]);
+
+async function deleteColumn(client, body) {
+  await client.query("BEGIN");
+  let committed = false;
+  try {
+    // Serialize deletions and keep new cards from entering the source during the move.
+    const { rows } = await client.query("SELECT id,name,version FROM cf_board_columns ORDER BY id FOR UPDATE");
+    const source = rows.find(c => c.id === body.id);
+    if (!source || source.version !== body.version) return error("This column has changed. Reopen Columns.", 409);
+    if (rows.length === 1) return error("Keep at least one column on the board.");
+    const target = rows.find(c => c.id === body.destination && c.id !== source.id);
+    if (target) {
+      await client.query(
+        `UPDATE cf_cards SET status=$1,version=version+1,updated_at=NOW() WHERE status=$2`,
+        [target.name, source.name]
+      );
+    } else if ((await client.query("SELECT 1 FROM cf_cards WHERE status=$1 LIMIT 1", [source.name])).rows.length) {
+      return error("Choose another column for the cards before deleting this one.", 409);
+    }
+    await client.query("DELETE FROM cf_board_columns WHERE id=$1", [source.id]);
+    await client.query("COMMIT");
+    committed = true;
+    return json({ ok: true });
+  } finally {
+    if (!committed) await client.query("ROLLBACK");
+  }
+}
+
+async function manageColumn(client, body) {
+  if (body.action !== "add_column" && (!Number.isSafeInteger(body.id) || !Number.isSafeInteger(body.version))) {
+    return error("Choose a current column.");
+  }
+  if (body.action === "delete_column") return deleteColumn(client, body);
+  const name = typeof body.name === "string" && body.name.trim().replace(/\s+/g, " ");
+  if (!name || name.length > 40) return error("Use a column name between 1 and 40 characters.");
+  if (typeof body.color !== "string" || !/^#[a-f0-9]{6}$/i.test(body.color)) return error("Choose a valid dot color.");
+  const result = body.action === "add_column"
+    ? await client.query("INSERT INTO cf_board_columns(name,color) VALUES ($1,$2) RETURNING id", [name, body.color])
+    : await client.query(
+      `UPDATE cf_board_columns SET name=$1,color=$2,version=version+1 WHERE id=$3 AND version=$4 RETURNING id`,
+      [name, body.color, body.id, body.version]
+    );
+  return result.rows.length ? json({ ok: true }) : error("This column has changed. Reopen Columns.", 409);
+}
+
 async function mutateCard(client, body, members, actor) {
   const { action, id, version, category, status, priority, assignee } = body;
   if (!["create", "update", "delete"].includes(action)) return error("Unknown board action.");
@@ -78,7 +124,7 @@ async function mutateCard(client, body, members, actor) {
     const description = typeof body.description === "string" ? body.description.trim() : "";
     if (!title || title.length > 120 || description.length > 5000 ||
         !["Bug","Task","Feature","Idea"].includes(category) ||
-        !["Backlog","In progress","In review","Done"].includes(status) ||
+        typeof status !== "string" || !status || status.length > 40 ||
         !["Low","Normal","High","Urgent"].includes(priority)) return error("Check the card fields.");
     if (assignee && !members.some(member => member.id === assignee)) return error("Choose a current team member.");
     const fields = [title, description, category, status, priority, assignee || null];
@@ -112,13 +158,20 @@ export async function boardRequest(client, account, profileOnly, body) {
   if (body?.action === "grant" || body?.action === "revoke") {
     return manager ? manage(client, state, body) : error("Only owners and admins can manage access.", 403);
   }
+  if (columnActions.has(body?.action)) {
+    return manager ? manageColumn(client, body) : error("Only owners and admins can manage columns.", 403);
+  }
   const members = await team(client, state, manager);
   if (body) return mutateCard(client, body, members, profile.id);
-  const cards = await client.query(
-    `SELECT id,title,description,category,status,priority,assignee,creator,version,updated_at
-     FROM cf_cards ORDER BY updated_at DESC,id DESC`
+  // Read the columns and their cards from a single consistent snapshot.
+  const { rows } = await client.query(
+    `SELECT c.id,c.name,c.color,c.version,
+       COALESCE(json_agg(k ORDER BY k.updated_at DESC,k.id DESC) FILTER (WHERE k.id IS NOT NULL),'[]') AS cards
+     FROM cf_board_columns c LEFT JOIN cf_cards k ON k.status=c.name
+     GROUP BY c.id ORDER BY c.id`
   );
-  return json({ me: profile.id, manager, members, cards: cards.rows });
+  const columns = rows.map(({ id, name, color, version }) => ({ id, name, color, version }));
+  return json({ me: profile.id, manager, members, columns, cards: rows.flatMap(row => row.cards) });
 }
 
 export default async function handler(request) {
@@ -139,6 +192,10 @@ export default async function handler(request) {
       client.release();
     }
   } catch (err) {
+    if (["cf_board_columns_name_key","cf_column_name"].includes(err.constraint)) {
+      return error("That column name is already in use.", 409);
+    }
+    if (err.constraint === "cf_card_column") return error("That column changed. Refresh the board and try again.", 409);
     if (err.constraint === "cf_username") return error(nameTaken, 409);
     console.error("Team board request failed", err.code);
     return error("Unable to reach the team workspace. Please try again.", 503);

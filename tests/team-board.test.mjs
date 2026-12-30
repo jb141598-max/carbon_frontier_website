@@ -6,14 +6,14 @@ import { maskIdentities } from "../netlify/functions/_shared/private-identities.
 
 const account = { email: "visitor@example.test" };
 const profile = { id: "stable-id", username: "Test_123", email: account.email, hide_email: true };
-function stub(role, staff = false) {
+function stub(role, staff = false, wikiRole = "wiki_editor") {
   const member = { ...profile, board_role: role };
   return {
     async query(sql) {
       if (sql.includes("FROM wiki_settings")) return { rows: [{ visibility: "public", editing_mode: "open" }] };
-      if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: "wiki_editor" }] : [] };
+      if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: wikiRole }] : [] };
       if (sql.includes("FROM cf_profiles")) return { rows: [member] };
-      if (sql.includes("FROM cf_cards") && (role || staff)) return { rows: [] };
+      if (sql.includes("FROM cf_board_columns") && (role || staff)) return { rows: [{ id: 1, name: "Backlog", color: "#aca9bc", version: 1, cards: [] }] };
       throw new Error("Unexpected query " + sql);
     },
   };
@@ -84,4 +84,55 @@ test("renaming is scoped to the current account and preserves privacy and board 
   assert.deepEqual(await (await rename(change)).json(), { username: "NewName", hideEmail: true, canBoard: true });
   assert.equal((await rename(change)).status, 409);
   assert.equal(writes, 2);
+});
+
+test("ordinary members and wiki editors can read columns but cannot manage them", async () => {
+  for (const client of [stub("tester"), stub("developer"), stub("contributor"), stub(null, true)]) {
+    const board = await (await boardRequest(client, account, false, null)).json();
+    assert.equal(board.columns[0].color, "#aca9bc");
+    for (const action of ["add_column", "edit_column", "delete_column"]) {
+      const response = await boardRequest(client, account, false, { action, id: 1, version: 1 });
+      assert.equal(response.status, 403);
+    }
+  }
+});
+
+test("admins must supply a name and hex dot color and cannot delete the last column", async () => {
+  const client = stub(null, true, "admin");
+  const query = client.query;
+  const transaction = [];
+  client.query = async sql => {
+    if (["BEGIN", "ROLLBACK"].includes(sql)) return transaction.push(sql);
+    return query(sql);
+  };
+  const run = body => boardRequest(client, account, false, body);
+  assert.equal((await run({ action: "add_column", name: " ", color: "#abcdef" })).status, 400);
+  assert.equal((await run({ action: "add_column", name: "Draft", color: "unknown" })).status, 400);
+  assert.equal((await run({ action: "delete_column", id: 1, version: 1 })).status, 400);
+  assert.deepEqual(transaction, ["BEGIN", "ROLLBACK"]);
+});
+
+test("column deletion preserves cards and only commits after moving them", async () => {
+  const client = stub(null, true, "admin");
+  const query = client.query;
+  const operations = [];
+  client.query = async (sql, values) => {
+    if (sql.includes("FOR UPDATE")) return { rows: [
+      { id: 1, name: "Draft", version: 2 }, { id: 2, name: "Testing", version: 1 }
+    ] };
+    if (sql.startsWith("SELECT 1 FROM cf_cards")) return { rows: [{}] };
+    if (sql.startsWith("SELECT")) return query(sql);
+    operations.push([sql.split(" ")[0], values]);
+    return { rows: [] };
+  };
+  const remove = destination => boardRequest(client, account, false, {
+    action: "delete_column", id: 1, version: 2, destination,
+  });
+  assert.equal((await remove(1)).status, 409);
+  assert.deepEqual(operations.pop(), ["ROLLBACK", undefined]);
+  operations.length = 0;
+  assert.equal((await remove(2)).status, 200);
+  assert.deepEqual(operations, [
+    ["BEGIN", undefined], ["UPDATE", ["Testing", "Draft"]], ["DELETE", [1]], ["COMMIT", undefined],
+  ]);
 });
