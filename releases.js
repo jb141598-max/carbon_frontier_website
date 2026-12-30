@@ -1,3 +1,5 @@
+import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release-time.mjs?v=1";
+
 (() => {
   "use strict";
   const $=id=>document.getElementById(id), main=document.querySelector("main");
@@ -5,11 +7,57 @@
   const staging={world:"TestBuildWorld",menu:"TestMenu"};
   const sourceInfo=sources=>Object.entries(sources||{}).map(([k,v])=>staging[k]+" v"+v).join(", ");
   const feedback=text=>$("feedback").textContent=text;
-  const date=t=>new Date(t*1000).toLocaleString();
-  const localTime=t=>{
-    const d=new Date(t*1000);
-    return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
-  };
+  const device=Intl.DateTimeFormat().resolvedOptions().timeZone || nz;
+  const preference="cf-release-time-zone";
+  const zones=new Set([...names.keys(),device,...(Intl.supportedValuesOf?.("timeZone")||[])]);
+  const label=z=>zoneName(z)+(z===device?" (local)":"");
+  let zone=device;
+  try {
+    const saved=localStorage.getItem(preference);
+    if(zones.has(saved)) zone=saved;
+  } catch {}
+  for(const z of zones) $("time-zone").add(new Option(label(z),z,z===zone,z===zone));
+  const rows=t=>[...new Set([zone,device,nz,pacific,"UTC"])].map(z=>[label(z),displayTime(t,z)]);
+  const date=t=>"\n\n"+rows(t).map(r=>r.join(" · ")).join("\n");
+  function showTimes(id,t) {
+    const key=zone+"@"+t;
+    if($(id).dataset.time===key && $(id).childElementCount) return;
+    $(id).dataset.time=key;
+    $(id).replaceChildren(...rows(t).map(([name,time])=>{
+      const row=document.createElement("div"), value=document.createElement("span");
+      value.textContent=time;
+      row.append(name,value);
+      return row;
+    }));
+  }
+  function selectedTime() {
+    const choices=instants($("when").value,zone);
+    const pick=Number($("occurrence").value);
+    return choices.length===1 ? choices[0] : choices.includes(pick) ? pick : null;
+  }
+  function previewTime(preferred=Number($("occurrence").value)) {
+    const field=$("when"), choices=instants(field.value,zone);
+    $("repeat").hidden=choices.length<2;
+    const select=$("occurrence");
+    select.disabled=choices.length<2;
+    select.required=choices.length>1;
+    if(choices.length>1 && select.dataset.choices!==choices.join()) {
+      select.dataset.choices=choices.join();
+      select.replaceChildren(new Option("Choose an occurrence…",""),...choices.map((t,i)=>
+        new Option((i?"Second":"First")+" · "+displayTime(t,zone),String(t))));
+    }
+    select.value=choices.includes(preferred)?String(preferred):"";
+    const error=field.value && !choices.length ? "This time doesn’t exist in "+zoneName(zone)+". Choose another time." : "";
+    field.setCustomValidity(error);
+    $("zone").classList.toggle("invalid",!!error);
+    const t=selectedTime();
+    if(t===null) $("zone").textContent=error;
+    else showTimes("zone",t);
+  }
+  function setTime(t) {
+    $("when").value=wallTime(t,zone);
+    previewTime(Math.floor(t/60)*60);
+  }
   let token, data, busy=false, offset=0;
   try { token=JSON.parse(localStorage.getItem("carbon-frontier-google-session-v1"))?.idToken; } catch {}
   const login=()=>location.replace("/login?return=%2Freleases");
@@ -41,8 +89,7 @@
     $("uploads").hidden=!manual;
     $("approval").textContent=manual ? "I approve these files and their public destinations." :
       "I approve releasing the selected test builds to their public destinations.";
-    const t=Date.parse($("when").value);
-    $("zone").textContent=Intl.DateTimeFormat().resolvedOptions().timeZone+(Number.isFinite(t)?" · "+new Date(t).toUTCString():"");
+    previewTime();
     $("effect").textContent=$("restart").checked ?
       "At release, new world joins pause. Active factories wait for a confirmed save before moving. Publishing starts on the next clock tick." :
       "Existing sessions stay on their current build. New world joins pause during publishing. Only use this for compatible updates.";
@@ -68,7 +115,8 @@
     $("cancel").hidden=!planned && !importing && !importFailed;
     $("cancel").textContent=importing?"Cancel import":importFailed?"Clear failed import":"Cancel schedule";
     $("resolve").hidden=!(p?.phase==="failed" || (p?.phase==="publishing" && now-p.started>=960));
-    if(changed && p) $("when").value=localTime(p.at+1800);
+    $("when-label").textContent=p?"Postpone to":"Release time";
+    if(changed && p) setTime(p.at+1800);
     if(p){
       $("title").textContent=p.name+" · "+p.version;
       $("targets").replaceChildren();
@@ -76,7 +124,8 @@
         entry("targets",staging[k]+" v"+v+" → "+destination[k],importing?"Downloading and verifying…":"Not scheduled");
       for(const [k,f] of Object.entries(p.files)) entry("targets",f.name+" → "+destination[k],
         (p.results[k]?"Confirmed version "+p.results[k]+" · ":"")+"SHA-256 "+f.sha);
-      $("deadline").textContent=date(p.at)+" · "+p.notice+" · "+(p.restart?"Return after save":"Keep sessions");
+      showTimes("scheduled-times",p.at);
+      $("deadline").textContent="Release time · "+p.notice+" · "+(p.restart?"Return after save":"Keep sessions");
       $("outcome").textContent=importFailed ? p.error+" No public places changed. Clear this import to try again." :
         importing ? "You can close this page. The countdown will start once all selected places are ready." : p.error||(!planned?"Keep joins paused until both public places are verified.":"");
     }
@@ -89,7 +138,7 @@
     if(!servers.length) entry("servers","No reports","Older builds without the release listener aren’t visible here.");
     $("history").replaceChildren();
     for(const r of history) entry("history",r.action+(r.info?.name?" · "+r.info.name+" "+r.info.version:""),
-      new Date(r.occurred_at).toLocaleString()+" · #"+r.revision+(r.info?.sources?" · "+sourceInfo(r.info.sources):"")+(r.info?.error?" · "+r.info.error:""));
+      displayTime(Date.parse(r.occurred_at)/1000,zone)+" · #"+r.revision+(r.info?.sources?" · "+sourceInfo(r.info.sources):"")+(r.info?.error?" · "+r.info.error:""));
     if(!history.length) entry("history","No changes yet","Scheduling and publishing activity will appear here.");
     tick(); preview();
   }
@@ -123,27 +172,36 @@
       feedback(fields.sources?"Checking published versions on Roblox…":"Saving release settings…");
       await post({op,revision:data.revision,...fields});
       feedback(fields.sources?"":"Release settings updated.");
-      $("plan").reset(); $("when").value=localTime(Date.now()/1000+3600);
+      $("plan").reset(); $("time-zone").value=zone; setTime(Date.now()/1000+3600);
     } catch(e){feedback(e.message)}
     finally {busy=false;main.inert=false;await refresh(true)}
   }
-  $("when").value=localTime(Date.now()/1000+3600);
+  setTime(Date.now()/1000+3600);
+  $("time-zone").onchange=()=>{
+    const at=selectedTime();
+    zone=$("time-zone").value;
+    try { localStorage.setItem(preference,zone); } catch {}
+    $("approve").checked=false;
+    if(at!==null) setTime(at);
+    render(false);
+  };
   $("plan").oninput=e=>{if(e.target!==$("approve")) $("approve").checked=false;preview()};
   $("plan").onsubmit=e=>{
     e.preventDefault();
-    const at=Date.parse($("when").value)/1000;
-    if(data.state.plan) return change("postpone","Move this release to "+date(at)+"?",{at});
+    const at=selectedTime();
+    if(at===null) return feedback("Choose a valid release time.");
+    if(data.state.plan) return change("postpone","Move this release to the following time?"+date(at),{at});
     if($("source").value==="published"){
       const sources=Object.keys(staging).filter(k=>$("use-"+k).checked);
       if(!sources.length) return feedback("Select at least one test place.");
-      return change("schedule","Lock in the latest published versions now and publish at "+date(at)+"?\n"+
+      return change("schedule","Schedule the latest published versions for this time?"+date(at)+"\n\n"+
         sources.map(k=>staging[k]+" → "+destination[k]).join("\n"),
         {at,sources,version:$("version").value,name:$("name").value,approved:$("approve").checked,
           restart:$("restart").checked,notice:$("message").value});
     }
     const files=Object.keys(destination).map(k=>[k,$(k).files[0]]).filter(([,f])=>f);
     if(!files.length) return feedback("Select at least one place file.");
-    change("schedule","Approve automatic publication at "+date(at)+"?\n"+files.map(([k,f])=>f.name+" → "+destination[k]).join("\n"),
+    change("schedule","Schedule these files for automatic publication?"+date(at)+"\n\n"+files.map(([k,f])=>f.name+" → "+destination[k]).join("\n"),
       {at,files:{},version:$("version").value,name:$("name").value,approved:$("approve").checked,
         restart:$("restart").checked,notice:$("message").value},files);
   };
@@ -151,8 +209,10 @@
   $("now").onclick=()=>change("now","Start the release hold now and publish on the next clock tick?");
   $("cancel").onclick=()=>change("cancel",$("cancel").textContent+"?");
   $("resolve").onclick=()=>change("resolve","Have you verified both public versions in Roblox? This clears the failed job and leaves joins paused.",{reviewed:true});
-  $("rollback").onclick=()=>{const at=Date.parse($("when").value)/1000;
-    change("rollback","Republish the previous approved files at "+date(at)+"? Confirm that they can read current saves.",
+  $("rollback").onclick=()=>{
+    const at=selectedTime();
+    if(at===null) { $("when").reportValidity(); $("occurrence").reportValidity(); return; }
+    change("rollback","Republish the previous approved files? Confirm they can read current saves."+date(at),
       {at,restart:true,notice:"maintenance",approved:true})};
   for(const b of document.querySelectorAll("[data-op]")) b.onclick=()=>change(b.dataset.op,
     b.dataset.op==="maintenance"?"Pause world joins and return active players after saving now?":b.textContent+" now?");

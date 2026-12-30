@@ -5,8 +5,8 @@
 <title>Releases | Carbon Frontier</title>
 <link rel="icon" href="/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=2">
-<script defer src="/releases.js?v=2"></script></head>
+<link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=3">
+<script type="module" src="/releases.js?v=3"></script></head>
 <body>
 <header class="bar"><div class="eyebrow"><img src="/favicon.png" alt="" width="30" height="30"> Carbon Frontier <span>Owner only</span></div><a href="/board">← Team board</a></header>
 <p id="feedback" role="status">Checking access…</p>
@@ -35,12 +35,15 @@
 </div>
 <small>Limit of 100 MiB per place. Roblox’s API may skip updates to unions, editable meshes, images and some appearance objects. Publish those changes in Studio.</small>
 </div>
+<label class="time-choice">Time zone<select id="time-zone" aria-describedby="time-help"></select></label>
+<small id="time-help">Switching zones converts the displayed time. It won’t move a scheduled release.</small>
 <div id="scheduled" hidden><h3 id="title"></h3><div id="targets"></div>
-<p id="deadline"></p><strong id="countdown"></strong><p id="outcome"></p></div>
+<p id="deadline"></p><div id="scheduled-times" class="times"></div><strong id="countdown"></strong><p id="outcome"></p></div>
 <fieldset id="timing">
-<div class="pair"><label>Release time<input type="datetime-local" required id="when"></label>
+<div class="pair"><label><span id="when-label">Release time</span><input type="datetime-local" required id="when" aria-describedby="zone"></label>
 <label id="notice-label">Countdown message<select id="message"><option value="update">Game update</option><option value="launch">Launch</option><option value="maintenance">Maintenance</option></select></label></div>
-<small id="zone"></small>
+<label class="time-choice" id="repeat" hidden>This time occurs twice. Choose one<select id="occurrence"></select></label>
+<div id="zone" class="times" aria-live="polite"></div>
 </fieldset>
 <div id="options"><label class="tick"><input type="checkbox" id="restart" checked>Return players to the menu after confirming their factory saves</label>
 <p id="effect"></p>
