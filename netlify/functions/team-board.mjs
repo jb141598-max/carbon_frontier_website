@@ -10,8 +10,17 @@ const roles = ["developer", "tester", "contributor"];
 async function saveProfile(client, email, body) {
   const username = usernameOf(body.username);
   if (body.username != null && !username) return error(usernameError);
+  if (body.action === "rename") {
+    const previous = usernameOf(body.previous);
+    if (!username || !previous) return error(usernameError);
+    // Match the signed-in account and the name this tab actually displayed.
+    const result = await client.query(
+      "UPDATE cf_profiles SET username=$1 WHERE email=$2 AND username=$3 RETURNING *",
+      [username, email, previous]
+    );
+    return result.rows[0] || error("Your username changed elsewhere. Refresh and try again.", 409);
+  }
   if (typeof body.hideEmail !== "boolean") return error("Choose an email visibility setting.");
-  // A username is a stable identifier for assignments and access management.
   const result = await client.query(
     `INSERT INTO cf_profiles(email,username,hide_email) VALUES ($1,$2,$3)
      ON CONFLICT(email) DO UPDATE SET

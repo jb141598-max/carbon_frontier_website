@@ -64,3 +64,24 @@ test("usernames cannot be emails, empty, too short or longer than 24 characters"
   for (const name of [null,""," @person","ab","a".repeat(25),account.email]) assert.equal(usernameOf(name), null);
   assert.equal(usernameOf(" Test_123 "), profile.username);
 });
+
+test("renaming is scoped to the current account and preserves privacy and board access", async () => {
+  const client = stub("tester");
+  const query = client.query;
+  let writes = 0;
+  client.query = async (sql, params) => {
+    if (!sql.startsWith("UPDATE cf_profiles")) return query(sql);
+    writes++;
+    assert.match(sql, /SET username=\$1 WHERE email=\$2 AND username=\$3/);
+    assert.deepEqual(params, ["NewName", account.email, profile.username]);
+    return { rows: writes === 1 ? [{ ...profile, username: params[0], board_role: "tester" }] : [] };
+  };
+  const change = { action: "rename", previous: profile.username, username: "NewName",
+    email: "someone-else@example.test", hideEmail: false };
+  const rename = data => boardRequest(client, account, true, data);
+  assert.equal((await rename({ ...change, username: "a" })).status, 400);
+  assert.equal((await rename({ ...change, username: null })).status, 400);
+  assert.deepEqual(await (await rename(change)).json(), { username: "NewName", hideEmail: true, canBoard: true });
+  assert.equal((await rename(change)).status, 409);
+  assert.equal(writes, 2);
+});

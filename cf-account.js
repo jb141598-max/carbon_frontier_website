@@ -14,16 +14,38 @@
   const profile = document.createElement("div");
   profile.className = "cf-profile";
   profile.innerHTML = `<strong></strong>
-    <form><label>Choose a permanent username
-      <input name="username" placeholder="Username" autocomplete="username" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" required title="3 to 24 letters, numbers or underscores">
-    </label><button type="submit">Save username</button></form>
+    <button type="button" class="change-name">Change username</button>
+    <form><label>Username
+      <input name="username" placeholder="Username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" required title="3 to 24 letters, numbers or underscores">
+    </label>
+    <small>Use 3–24 letters, numbers or underscores.</small>
+    <div class="name-actions"><button type="submit">Save username</button><button type="button">Cancel</button></div></form>
     <label><input type="checkbox"> Hide email</label>
     <small>Hide your address from site tools, including staff views.</small>
     <span role="status"></span>`;
   const form = profile.querySelector("form");
+  const input = form.elements.username;
+  const change = profile.querySelector(".change-name");
+  const cancel = form.querySelector('[type="button"]');
   const checkbox = profile.querySelector('[type="checkbox"]');
   const feedback = profile.querySelector('[role="status"]');
   let token;
+  let username = "";
+  function editName(editing) {
+    form.hidden = !editing;
+    change.hidden = editing;
+    cancel.hidden = !username;
+    input.value = username;
+    feedback.textContent = "";
+  }
+  change.addEventListener("click", () => {
+    editName(true);
+    input.select();
+  });
+  cancel.addEventListener("click", () => {
+    editName(false);
+    change.focus();
+  });
   async function api(body, current) {
     const res = await fetch("/api/team-board?profile=1", {
       method: body ? "POST" : "GET", cache: "no-store",
@@ -34,11 +56,14 @@
     if (!res.ok) throw new Error(data.error || "Could not load your account.");
     return data;
   }
-  function display(data) {
+  function display(data, keepDraft = false) {
     if (data.canBoard) toggle.before(link);
     else link.remove();
     profile.querySelector("strong").textContent = data.username ? "@" + data.username : "";
-    form.hidden = !!data.username;
+    if (!keepDraft || username !== data.username) {
+      username = data.username;
+      editName(!username);
+    }
     checkbox.checked = data.hideEmail;
     if (!profile.isConnected) menu.prepend(profile);
   }
@@ -56,25 +81,29 @@
       if (current === session()) display(data);
     } catch { token = null; }
   }
-  async function save(username) {
+  async function save(nextName) {
     const current = token;
-    const button = form.querySelector("button");
-    checkbox.disabled = button.disabled = true;
+    const controls = profile.querySelectorAll("button,input");
+    controls.forEach(el => el.disabled = true);
     feedback.textContent = "Saving…";
     try {
-      const data = await api({ username, hideEmail: checkbox.checked }, current);
+      const body = nextName && username
+        ? { action: "rename", previous: username, username: nextName }
+        : { username: nextName, hideEmail: checkbox.checked };
+      const data = await api(body, current);
       if (current !== session()) return;
-      display(data);
+      display(data, !nextName);
       feedback.textContent = "Saved";
       window.dispatchEvent(new Event("cf-profile-updated"));
     } catch (err) {
-      if (!username) checkbox.checked = !checkbox.checked;
+      if (current !== session()) return;
+      if (!nextName) checkbox.checked = !checkbox.checked;
       feedback.textContent = err.message;
-    } finally { checkbox.disabled = button.disabled = false; }
+    } finally { controls.forEach(el => el.disabled = false); }
   }
   form.addEventListener("submit", event => {
     event.preventDefault();
-    save(form.elements.username.value);
+    save(input.value);
   });
   checkbox.addEventListener("change", () => save());
   toggle.addEventListener("click", refresh);

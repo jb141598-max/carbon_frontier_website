@@ -12,6 +12,11 @@
 .cf-profile input[type=checkbox] {width:16px;height:16px;vertical-align:middle;accent-color:#e83246;margin:0 6px 2px 0}
 .cf-profile input[name],.cf-profile button {display:block;width:100%;padding:9px;margin:6px 0 0;color:white;background:#242427;border:1px solid #49474a;border-radius:7px;font:inherit}
 .cf-profile button {cursor:pointer;background:#842534}
+.cf-profile .name-actions {display:flex;gap:6px}
+.cf-profile button[type=button] {background:#242427;margin-top:0}
+.cf-profile .name-actions button[type=button] {width:auto;margin-top:6px}
+.cf-profile button:hover {border-color:#ff6a79}
+.cf-profile input[name] {margin-bottom:6px}
 .cf-profile small {color:#bdb8bf}
 .cf-profile span {color:#ffb7bc}
 #wiki-site-menu {max-height:75vh;overflow-y:auto}
