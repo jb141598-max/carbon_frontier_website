@@ -143,9 +143,11 @@
   const hint = $("chime-hint");
   const hintDefault = hint.textContent;
   let audio, lastNotice = 0, pendingTest, testTimer;
+  let chimeBuffer, chimeGain, playingChime;
   const soundKey = () => "cf-chime-volume-" + board.me;
 
   function updateVolume() {
+    if (chimeGain) chimeGain.gain.value = Number(volume.value) / 100;
     $("chime-level").textContent = Number(volume.value) ? volume.value + "%" : "Muted";
     $("chime-preview").disabled = !Number(volume.value);
     hint.textContent = hintDefault;
@@ -162,11 +164,32 @@
     if (board && event.key === soundKey()) readVolume();
   });
 
+  function loadChime() {
+    chimeBuffer ||= fetch("/audio/cfsong.mp3")
+      .then(response => {
+        if (!response.ok) throw new Error("Chime unavailable");
+        return response.arrayBuffer();
+      })
+      .then(bytes => audio.decodeAudioData(bytes))
+      .catch(error => {
+        chimeBuffer = null;
+        throw error;
+      });
+    return chimeBuffer;
+  }
+
   // Audio needs a gesture in this tab before a background push can use it.
   function unlockAudio() {
     if (!board || !Number(volume.value) || audio?.state === "running") return;
     try {
-      audio ||= new AudioContext();
+      if (!audio) {
+        audio = new AudioContext();
+        chimeGain = audio.createGain();
+        chimeGain.gain.value = Number(volume.value) / 100;
+        chimeGain.connect(audio.destination);
+        // Warm the cache on the first gesture. Playback retries failed downloads.
+        loadChime().catch(() => {});
+      }
       audio.resume().catch(() => { hint.textContent = "Allow sound for this site, then try Preview."; });
     } catch { hint.textContent = "Audio is unavailable in this browser."; }
   }
@@ -175,27 +198,28 @@
   }
   volume.onchange = unlockAudio;
 
-  function strike() {
+  async function strike() {
     if (!Number(volume.value)) return;
     if (!audio || audio.state !== "running") {
       hint.textContent = "Click Preview to enable sound in this tab.";
       return;
     }
-    // A single bell strike with a short attack and independently fading overtones.
-    const start = audio.currentTime + 0.015;
-    for (const [hz, peak, duration] of [[830,0.34,0.64],[1665,0.13,0.38],[2510,0.055,0.19]]) {
-      const tone = audio.createOscillator();
-      const envelope = audio.createGain();
-      tone.frequency.value = hz;
-      envelope.gain.setValueAtTime(0, start);
-      envelope.gain.linearRampToValueAtTime(peak * Number(volume.value) / 100, start + 0.009);
-      envelope.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-      tone.connect(envelope);
-      envelope.connect(audio.destination);
-      tone.start(start);
-      tone.stop(start + duration + 0.01);
+    try {
+      const buffer = await loadChime();
+      if (!board || !Number(volume.value) || audio.state !== "running") return;
+      playingChime?.stop();
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.connect(chimeGain);
+      source.onended = () => {
+        if (playingChime === source) playingChime = null;
+      };
+      source.start();
+      playingChime = source;
+      hint.textContent = hintDefault;
+    } catch {
+      hint.textContent = "Couldn’t play the board chime. Click Preview to retry.";
     }
-    hint.textContent = hintDefault;
   }
   $("chime-preview").onclick = async () => {
     try {
