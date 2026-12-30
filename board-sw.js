@@ -9,6 +9,7 @@ async function notify(data) {
   const labels = { assignment: "You were assigned card", change: "Your assignment changed on card", reply: "New reply on card" };
   const card = !test && Number.isSafeInteger(data.card) && data.card > 0 ? data.card : null;
   const body = test ? "Test successful! Board notifications are working on this device." :
+    data.kind === "support" ? "New moderator call. Open Support calls in the Roblox main menu." :
     card ? labels[data.kind] + " #" + card : data.total + " new board notifications";
   let shown = false;
   try {

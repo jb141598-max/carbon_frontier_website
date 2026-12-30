@@ -1,3 +1,4 @@
+import { linkSupport } from "./_shared/support.mjs";
 import { authorizeAssistant, discordSource, pairing, pairingActions } from "./_shared/board-assistant.mjs";
 import { changeStaffRole } from "./_shared/staff-roles.mjs";
 import { getDatabase } from "@netlify/database";
@@ -390,6 +391,9 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   });
   if (!canBoard) return error("This board is restricted to the Carbon Frontier team.", 403);
   if (!profile?.username) return error("Choose a username in Menu to start using the board.", 409);
+  if (["support_link", "support_unlink", "support_status"].includes(body?.action)) {
+    return linkSupport(client, profile.id, body);
+  }
   if (pairingActions.has(body?.action)) return pairing(client, viewer, body);
   const manager = viewer.canManageEditors;
   const alerts = { actor: profile.id, state, pending };

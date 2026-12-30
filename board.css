@@ -198,3 +198,7 @@ legend {font-size:14px;color:#dedde6;font-weight:700;padding:0 5px}
 #codex-form {display:grid;gap:12px;margin-top:18px}
 #codex-connect {margin-left:auto}
 #codex-disconnect {color:#ff9da7}
+#support-link {display:grid;gap:10px;padding-top:10px}
+#support-link input {display:block;width:100%;margin-top:6px;letter-spacing:.08em}
+#support-unlink,#support-status {margin-top:10px}
+#support-status {display:block}

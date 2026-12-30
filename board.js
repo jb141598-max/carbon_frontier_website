@@ -310,17 +310,40 @@
       $("mark-all").onclick = () => markRead(data.items[0].id, true);
       const items = data.items.map(item => {
         const row = button("", "inbox-item", () => {
-          showCard(item.card_id);
+          if (item.kind !== "support") showCard(item.card_id);
           if (!item.is_read) markRead(item.id);
         });
         row.classList.toggle("unread", !item.is_read);
         const stamp = new Date(item.created_at).toLocaleString(undefined, { dateStyle:"medium", timeStyle:"short" });
-        row.append(node("small", item.detail + " · " + stamp), node("span", "#" + item.card_id + " " + item.title));
+        row.append(node("small", item.detail + " · " + stamp), node("span", item.kind === "support" ? "Check Support calls in the Roblox main menu for availability." : "#" + item.card_id + " " + item.title));
         return row;
       });
       $("inbox-list").replaceChildren(...(items.length ? items : [node("small","No notifications yet.")]));
     } catch (err) { inboxError.textContent = err.message; }
   }
+  let linkSequence = 0;
+  async function supportLink(action) {
+    const seq = ++linkSequence;
+    const form = $("support-link"), unlink = $("support-unlink"), code = $("support-code");
+    const status = $("support-status");
+    const value = code.value.trim();
+    code.value = "";
+    unlink.disabled = form.querySelector("button").disabled = true;
+    status.textContent = "Checking…";
+    try {
+      const data = await api({ action, code: action === "support_link" ? value : undefined });
+      if (seq !== linkSequence) return;
+      form.hidden = data.linked;
+      unlink.hidden = !data.linked;
+      status.textContent = data.linked ? "Linked. Go on duty in Roblox to receive calls for two hours." : "No moderator linked.";
+    } catch (err) {
+      if (seq === linkSequence) status.textContent = err.message;
+    } finally {
+      if (seq === linkSequence) unlink.disabled = form.querySelector("button").disabled = false;
+    }
+  }
+  $("support-link").onsubmit = event => { event.preventDefault(); supportLink("support_link"); };
+  $("support-unlink").onclick = () => supportLink("support_unlink");
   prefs.onchange = () => { $("preferences-status").textContent = ""; };
   prefs.onsubmit = async event => {
     event.preventDefault();
@@ -417,6 +440,7 @@
     $("inbox-list").replaceChildren(node("small", "Loading…"));
     $("mark-all").disabled = prefs.querySelector("button").disabled = true;
     inbox.showModal();
+    supportLink("support_status");
     loadInbox(true);
     preparePush();
   };

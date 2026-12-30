@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=10">
+  <link rel="stylesheet" href="/board.css?v=11">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=11"></script>
+  <script defer src="/board.js?v=12"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -140,6 +140,16 @@
         <button id="chime-preview" type="button">Preview</button>
         <small id="chime-hint" role="status">Plays when the board is open. Set to zero to mute.</small>
       </div>
+      <details>
+        <summary>Moderator calls</summary>
+        <form id="support-link">
+          <small>In the Roblox main menu, open Support calls and choose Link alerts. Enter the code here, enable notifications on this device and go on duty in Roblox.</small>
+          <label>Private code <input id="support-code" autocomplete="off" maxlength="12" required placeholder="12 characters"></label>
+          <button class="primary">Link alerts</button>
+        </form>
+        <button id="support-unlink" type="button" hidden>Unlink moderator alerts</button>
+        <small id="support-status" role="status"></small>
+      </details>
       <details>
         <summary>Notification preferences</summary>
         <form id="preferences">

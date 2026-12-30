@@ -74,7 +74,7 @@ export async function notificationRequest(client, profile, body) {
   if (action === "inbox") {
     const { rows } = await client.query(
       `SELECT n.id,n.kind,n.card_id,n.detail,n.created_at,n.is_read,c.title FROM cf_notifications n
-       JOIN cf_cards c ON c.id=n.card_id WHERE n.recipient=$1 ORDER BY n.id DESC LIMIT 50`, [me]
+       LEFT JOIN cf_cards c ON c.id=n.card_id WHERE n.recipient=$1 ORDER BY n.id DESC LIMIT 50`, [me]
     );
     return json({ items: rows, assignments: profile.notify_assignments,
       replies: profile.notify_replies, changes: profile.notify_changes });
@@ -162,7 +162,7 @@ async function sendPush(db, device, payload) {
   if (!validEndpoint(endpoint)) return "failed";
   try {
     const { headers, body } = generateRequestDetails({ endpoint, keys: { p256dh, auth } }, JSON.stringify(payload), {
-      TTL: payload.kind === "test" ? 60 : 3600,
+      TTL: ["test", "support"].includes(payload.kind) ? 60 : 3600,
       vapidDetails: { subject: "https://carbonfrontier.net",
         publicKey: device.public_key, privateKey: device.private_key }
     });
