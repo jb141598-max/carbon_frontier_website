@@ -8,9 +8,9 @@
 
   const MODE_COPY = {
     login: {
-      title: "Sign into account",
-      description: "Use your Carbon Frontier email and password.",
-      documentTitle: "Sign into account | Carbon Frontier",
+      title: "Sign in",
+      description: "Use Google or your Carbon Frontier email and password.",
+      documentTitle: "Sign in | Carbon Frontier",
     },
     register: {
       title: "Create account",
@@ -37,6 +37,8 @@
     for (const [name, panel] of Object.entries(panels)) {
       panel.hidden = name !== mode;
     }
+    if (mode === "login") loadGoogleButton();
+    else if (pendingGoogle) showGoogleProfile(null);
 
     document.querySelectorAll("[data-mode]").forEach((button) => {
       const active = button.dataset.mode === mode;
@@ -103,7 +105,7 @@
       name: String(payload?.account?.name || ""),
       picture: String(payload?.account?.picture || ""),
       idToken: token,
-      authMethod: "password",
+      authMethod: payload.account.authMethod === "google" ? "google" : "password",
     }));
   }
 
@@ -111,7 +113,7 @@
     const raw = new URLSearchParams(location.search).get("return") || "/wiki";
     try {
       const url = new URL(raw, location.origin);
-      if (url.origin === location.origin && url.pathname.startsWith("/")) {
+      if (url.origin === location.origin && url.pathname.startsWith("/") && !url.pathname.startsWith("//")) {
         return `${url.pathname}${url.search}${url.hash}`;
       }
     } catch (error) {}
@@ -123,6 +125,113 @@
     location.assign(returnUrl());
   }
 
+  const googleSlot = $("google-signin");
+  const googleProfile = $("google-profile-form");
+  const loginFeedback = $("login-feedback");
+  let googleLoading = false;
+  let pendingGoogle = null;
+
+  function loadGoogleButton() {
+    if (googleLoading) return;
+    googleLoading = true;
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onerror = () => {
+      googleSlot.textContent = "Google sign-in is unavailable. Reload or sign in with email.";
+      $("email-divider").hidden = true;
+    };
+    script.onload = () => {
+      try {
+        const googleId = window.google.accounts.id;
+        googleId.initialize({
+          client_id: document.querySelector('meta[name="google-signin-client_id"]').content,
+          callback: signInWithGoogle,
+          auto_select: false,
+        });
+        googleSlot.replaceChildren();
+        googleId.renderButton(googleSlot, {
+          theme: "outline", size: "large", shape: "rectangular", text: "signin_with",
+          width: Math.min(400, googleSlot.clientWidth || 240),
+        });
+      } catch {
+        script.onerror();
+      }
+    };
+    document.head.append(script);
+  }
+
+  function showGoogleProfile(session) {
+    pendingGoogle = session;
+    googleSlot.hidden = $("email-divider").hidden = $("login-form").hidden = Boolean(session);
+    googleProfile.hidden = !session;
+    setFeedback(loginFeedback, "");
+    googleProfile.reset();
+    if (session) $("google-username").focus();
+  }
+
+  async function googleRequest(url, token, profile) {
+    const response = await fetch(url, {
+      method: profile ? "POST" : "GET",
+      cache: "no-store",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: profile ? JSON.stringify(profile) : undefined,
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || "Google sign-in failed. Please try again.");
+    return data;
+  }
+
+  async function signInWithGoogle(response) {
+    if (panels.login.hidden || pendingGoogle || googleSlot.inert) return;
+    const token = response?.credential;
+    googleSlot.inert = true;
+    setBusy($("login-form"), true);
+    setFeedback(loginFeedback, "Signing in with Google…");
+    try {
+      if (!token) throw new Error("Google didn’t return a sign-in credential. Try again.");
+      // Both endpoints verify the ID token. Use the server's canonical account for linked logins.
+      const [{ viewer }, profile] = await Promise.all([
+        googleRequest("/api/wiki-access", token),
+        googleRequest("/api/team-board?profile=1", token),
+      ]);
+      if (!viewer?.authenticated || !viewer.email) throw new Error("Couldn’t verify this Google account.");
+      if (panels.login.hidden) return;
+      const session = { token, account: { ...viewer, authMethod: "google" } };
+      if (profile.username) finishLogin(session);
+      else {
+        showGoogleProfile(session);
+        $("google-hide-email").checked = profile.hideEmail !== false;
+      }
+    } catch (error) {
+      setFeedback(loginFeedback, error.message, "error");
+    } finally {
+      googleSlot.inert = false;
+      setBusy($("login-form"), false);
+    }
+  }
+
+  $("google-cancel").addEventListener("click", () => showGoogleProfile(null));
+  googleProfile.addEventListener("submit", async event => {
+    event.preventDefault();
+    const session = pendingGoogle;
+    if (!session) return;
+    setBusy(googleProfile, true);
+    setFeedback(loginFeedback, "Saving your username…");
+    try {
+      const result = await googleRequest("/api/team-board?profile=1", session.token, {
+        username: $("google-username").value.trim(),
+        hideEmail: $("google-hide-email").checked,
+      });
+      if (!result.username) throw new Error("Choose a username to continue.");
+      if (session === pendingGoogle) finishLogin(session);
+    } catch (error) {
+      if (session === pendingGoogle) setFeedback(loginFeedback, error.message, "error");
+    } finally {
+      setBusy(googleProfile, false);
+    }
+  });
+
   document.querySelectorAll("[data-mode]").forEach((button) => {
     button.addEventListener("click", () => setMode(button.dataset.mode));
   });
@@ -132,6 +241,8 @@
 
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (googleSlot.inert || pendingGoogle) return;
+    googleSlot.inert = true;
     const form = event.currentTarget;
     const feedback = $("login-feedback");
     setBusy(form, true);
@@ -147,6 +258,7 @@
     } catch (error) {
       setFeedback(feedback, error.message, "error");
     } finally {
+      googleSlot.inert = false;
       setBusy(form, false);
     }
   });

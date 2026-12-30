@@ -6,7 +6,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex,nofollow" />
-    <title>Sign into account | Carbon Frontier</title>
+    <meta name="google-signin-client_id" content="609911855152-3q1n4oiiaaokhq0lrr0blf1bdif6ev6q.apps.googleusercontent.com" />
+    <title>Sign in | Carbon Frontier</title>
     <style>
       :root {
         color-scheme: dark;
@@ -106,6 +107,11 @@
       .panel { padding: 26px; }
       .panel h2 { margin: 0 0 6px; font-size: 25px; }
       .panel-copy { margin: 0 0 22px; color: var(--muted); line-height: 1.5; }
+      #google-signin { display: flex; justify-content: center; align-items: center; min-height: 44px; font-size: 14px; color: var(--muted); }
+      .divider { display: flex; align-items: center; gap: 14px; margin: 18px 0; color: var(--muted); font-size: 13px; }
+      .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+      .privacy-option { display: flex; align-items: center; gap: 9px; }
+      .privacy-option input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
       form { display: grid; gap: 15px; }
       label { display: grid; gap: 7px; font-size: 13px; font-weight: 700; color: #d8d8dd; }
       input {
@@ -186,8 +192,8 @@
     <main>
       <section class="intro">
         <div class="eyebrow">Carbon Frontier Account</div>
-        <h1 id="mode-title">Sign into account</h1>
-        <p class="intro-copy" id="mode-description">Use your Carbon Frontier email and password.</p>
+        <h1 id="mode-title">Sign in</h1>
+        <p class="intro-copy" id="mode-description">Use Google or your Carbon Frontier email and password.</p>
       </section>
 
       <section class="auth-card" aria-label="Carbon Frontier account">
@@ -198,12 +204,20 @@
         </div>
 
         <div class="panel" id="login-panel">
-          <h2>Sign in</h2>
-          <p class="panel-copy">Enter your Carbon Frontier account email and password.</p>
+          <div id="google-signin" aria-live="polite">Loading Google sign-in…</div>
+          <div class="divider" id="email-divider">or sign in with email</div>
           <form id="login-form">
             <label>Email<input id="login-email" type="email" autocomplete="email" required /></label>
             <label>Password<input id="login-password" type="password" autocomplete="current-password" required /></label>
             <button class="button primary" type="submit">Sign in</button>
+          </form>
+          <form id="google-profile-form" hidden>
+            <h2>Choose your username</h2>
+            <label>Username<input id="google-username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" title="3 to 24 letters, numbers or underscores" placeholder="3–24 letters, numbers or underscores" required /></label>
+            <label class="privacy-option"><input type="checkbox" id="google-hide-email" checked /> Hide email</label>
+            <small>Show your username instead of your email in site tools, including to staff.</small>
+            <button class="button primary" type="submit">Continue</button>
+            <button class="button secondary" id="google-cancel" type="button">Back to sign in</button>
           </form>
           <p class="feedback" id="login-feedback" aria-live="polite"></p>
         </div>
@@ -214,7 +228,7 @@
           <form id="register-form">
             <label>Username<input id="register-username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" title="3 to 24 letters, numbers or underscores" placeholder="3–24 letters, numbers or underscores" required /></label>
             <label>Email<input id="register-email" type="email" autocomplete="email" required /></label>
-            <label style="display:flex;align-items:center;gap:9px"><input type="checkbox" style="width:18px;height:18px;margin:0;accent-color:#de3545" id="register-hide-email" checked /> Hide email</label>
+            <label class="privacy-option"><input type="checkbox" id="register-hide-email" checked /> Hide email</label>
             <small>Show your username instead of your email in site tools, including to staff. We still use your email for sign-in and verification.</small>
             <label>Password<input id="register-password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required /></label>
             <label>Confirm password<input id="register-password-confirm" type="password" autocomplete="new-password" minlength="10" maxlength="128" required /></label>
@@ -252,7 +266,7 @@
     </main>
 
     <!-- Absolute path works from both /login and the legacy /wiki/login route. -->
-    <script src="/wiki-login.js?v=3" defer></script>
+    <script src="/wiki-login.js?v=4" defer></script>
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
 </body>
 </html>
