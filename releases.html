@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Releases | Carbon Frontier</title>
+<link rel="icon" href="/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=1">
+<script defer src="/releases.js?v=1"></script></head>
+<body>
+<header class="bar"><div class="eyebrow"><img src="/favicon.png" alt="" width="30" height="30"> Carbon Frontier <span>Owner only</span></div><a href="/board">← Team board</a></header>
+<p id="feedback" role="status">Checking access…</p>
+<main hidden>
+<div class="bar heading"><h1>Releases</h1><button id="refresh">Refresh</button></div>
+<div class="layout"><div>
+<section>
+<div class="bar"><h2 id="plan-heading">Schedule an update</h2><span id="phase"></span></div>
+<p id="key" hidden>Automatic publishing needs the <code>CF_ROBLOX_PUBLISH_KEY</code> secret in Netlify’s production Functions environment. Use a user-owned Roblox key with publish permission for Carbon Frontier only.</p>
+<form id="plan">
+<div id="draft">
+<div class="pair"><label>Update name<input id="name" maxlength="80" required placeholder="Paid Alpha"></label>
+<label>Version<input id="version" maxlength="32" required placeholder="v1.0.0"></label></div>
+<h3>Approved place files</h3>
+<p>Export the tested places from Studio. Choose one or both files, up to 100 MiB each. Only the listed public destinations can change.</p>
+<label class="file">TestBuildWorld <span>→</span> BuildWorld<input type="file" id="world" accept=".rbxl,.rbxlx"></label>
+<label class="file">TestMenu <span>→</span> Main Menu<input type="file" id="menu" accept=".rbxl,.rbxlx"></label>
+<small>Roblox’s API may skip updates to unions, editable meshes, images and some appearance objects. Publish those changes in Studio.</small>
+</div>
+<div id="scheduled" hidden><h3 id="title"></h3><div id="targets"></div>
+<p id="deadline"></p><strong id="countdown"></strong><p id="outcome"></p></div>
+<fieldset id="timing">
+<div class="pair"><label>Release time<input type="datetime-local" required id="when"></label>
+<label id="notice-label">Countdown message<select id="message"><option value="update">Game update</option><option value="launch">Launch</option><option value="maintenance">Maintenance</option></select></label></div>
+<small id="zone"></small>
+</fieldset>
+<div id="options"><label class="tick"><input type="checkbox" id="restart" checked>Return players to the menu after confirming their factory saves</label>
+<p id="effect"></p>
+<label class="tick"><input type="checkbox" id="approve" required>I approve these files and their public destinations.</label></div>
+<div class="bar actions"><button class="primary" id="submit">Schedule release</button><button type="button" id="now" hidden>Release now</button><button type="button" id="cancel" hidden>Cancel schedule</button><button type="button" id="resolve" hidden>Finish manual recovery</button></div>
+</form></section>
+<section><h2>Release history</h2><div id="history"></div></section>
+</div><aside>
+<section><div class="bar"><h2>Public access</h2><strong id="gate"></strong></div>
+<p id="current"></p>
+<div class="controls"><button data-op="pause">Pause world joins</button><button data-op="maintenance">Start maintenance</button><button data-op="open">Reopen joins</button></div>
+<small>Maintenance also moves active players to the menu after a confirmed save. Staging stays available. Manual restrictions stay in effect until you reopen joins.</small>
+</section>
+<section><h2>Reporting servers</h2><p>Public servers heard from in the last 75 seconds.</p><div id="servers"></div></section>
+<section><h2>Rollback</h2><p id="rollback-info"></p><button id="rollback" hidden>Schedule previous files</button><small>Re-publishing older code leaves player saves in place. Check save compatibility first.</small></section>
+</aside></div>
+</main></body></html>

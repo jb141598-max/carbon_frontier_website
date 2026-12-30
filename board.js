@@ -72,6 +72,8 @@
       } else chimeForNotice(next.latest, next.latest === next.support);
       $("support-open").hidden = !next.linked;
       $("audit-open").hidden = !next.owner;
+      $("release-open").hidden = !next.owner;
+      $("release-open").onclick = () => location.assign("/releases");
       if (!next.owner && audit.open) audit.close();
       setUnread(next.unread);
       if (changed) {

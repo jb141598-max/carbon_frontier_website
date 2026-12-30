@@ -1,5 +1,6 @@
 import { linkSupport } from "./_shared/support.mjs";
 import { readAudit } from "./_shared/moderator-audit.mjs";
+import { ownerRelease } from "./_shared/releases.mjs";
 import { authorizeAssistant, discordSource, pairing, pairingActions } from "./_shared/board-assistant.mjs";
 import { changeStaffRole } from "./_shared/staff-roles.mjs";
 import { getDatabase } from "@netlify/database";
@@ -393,6 +394,7 @@ export async function boardRequest(client, account, profileOnly, body, pending =
   if (!canBoard) return error("This board is restricted to the Carbon Frontier team.", 403);
   if (!profile?.username) return error("Choose a username in Menu to start using the board.", 409);
   if (body?.action === "moderator_audit") return readAudit(client,viewer,body);
+  if (body?.action === "release") return ownerRelease(client,viewer,profile,body);
   if (["support_link", "support_unlink", "support_status", "support_menu", "support_duty", "support_test"].includes(body?.action)) {
     return linkSupport(client, profile.id, body);
   }

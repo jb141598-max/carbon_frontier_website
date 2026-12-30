@@ -1,0 +1,105 @@
+import { randomUUID } from "node:crypto";
+import { json, getEnvironmentValue } from "./wiki-security.mjs";
+
+export const places = {world:"73409814018903",menu:"81191898958807"};
+export const partSize = 3*1024*1024;
+export const publishingKey = () => getEnvironmentValue("CF_ROBLOX_PUBLISH_KEY").trim();
+const digest = s => typeof s==="string" && /^[0-9a-f]{64}$/.test(s);
+const version = v => Number.isSafeInteger(v) && v>0 && v<=2147483647;
+const validTime = (v,now) => Number.isSafeInteger(v) && v>now && v<=now+366*86400;
+const conflict = () => json({error:"Release changed. Refresh before trying again."},409);
+const invalid = error => json({error},400);
+const seconds = () => Math.floor(Date.now()/1000);
+export function validFile(f) {
+  return f && Number.isInteger(f.size) && f.size>32 && f.size<=100*1024*1024 &&
+    typeof f.name==="string" && /^[^/\\\x00-\x1f]{1,144}\.rbxlx?$/i.test(f.name) &&
+    digest(f.sha) && Array.isArray(f.parts) && f.parts.length===Math.ceil(f.size/partSize) && f.parts.every(digest);
+}
+
+export async function current(db) {
+  return (await db.query("SELECT revision,state FROM cf_release_control WHERE id=1")).rows[0];
+}
+// Single atomic compare-and-swap with a matching audit snapshot, including job progress.
+export async function save(db, revision, state, action, actor=null) {
+  return (await db.query(
+    `WITH changed AS (
+       UPDATE cf_release_control SET revision=revision+1,state=$2::jsonb
+       WHERE id=1 AND revision=$1 RETURNING revision,state
+     ) INSERT INTO cf_release_history(revision,state,action,actor)
+       SELECT revision,state,$3,$4::uuid FROM changed RETURNING revision`,
+    [revision,JSON.stringify(state),action,actor])).rows[0]?.revision;
+}
+export function publicState({revision,state},now=seconds()) {
+  const p=state.plan, at=p?.at || 0;
+  return {ok:true,revision,at, gate:state.gate, minimum:state.minimum,
+    phase:p?.phase || "idle", restart:p?.restart===true, now,
+    message:p?.notice || "update", release:p?.id || "", drainBefore:state.drainBefore || 0};
+}
+export async function releaseReport(db,b) {
+  // Staging menus can also enter production worlds. Gate only that destination.
+  if(b.place==="116720661110641") return json(publicState(await current(db)));
+  if (!Object.values(places).includes(b.place) || !version(b.version) ||
+      typeof b.session!=="string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(b.session) ||
+      !Number.isInteger(b.players) || b.players<0 || b.players>2000 ||
+      !["ready","saving","blocked","moving","loading","paused"].includes(b.status))
+    return invalid("Invalid release heartbeat.");
+  await db.query(`WITH expired AS (DELETE FROM cf_release_servers WHERE seen<now()-interval '10 minutes' AND session<>$1)
+    INSERT INTO cf_release_servers(session,place,version,status,players) VALUES($1,$2,$3,$4,$5)
+    ON CONFLICT(session) DO UPDATE SET seen=now(),players=$5,status=$4`,
+    [b.session,b.place,b.version,b.status,b.players]);
+  return json(publicState(await current(db)));
+}
+
+export async function ownerRelease(db,viewer,profile,b) {
+  if (viewer.canManageAdmins!==true) return json({error:"Owner access required."},403);
+  const {revision,state}=await current(db);
+  const p=state.plan, now=seconds(), op=b.op;
+  if(op==="read") {
+    const {rows:history}=await db.query(`SELECT revision,action,occurred_at,
+      coalesce(nullif(state->'plan','null'::jsonb),nullif(state->'live','null'::jsonb)) - 'files' AS info
+      FROM cf_release_history ORDER BY revision DESC LIMIT 35`);
+    const {rows:servers}=await db.query(`SELECT place,version,status,count(*)::int AS servers,sum(players)::int AS players
+      FROM cf_release_servers WHERE seen>now()-interval '75 seconds'
+      GROUP BY place,version,status ORDER BY place,version DESC`);
+    return json({revision,state,servers,history,now,configured:!!publishingKey()});
+  }
+  if(b.revision!==revision) return conflict();
+  const running=p?.phase==="publishing";
+  if(running && now-p.started<960) return json({error:"Publishing is in progress. Wait for Roblox to respond."},409);
+  let action=op;
+  if(op==="schedule" || op==="rollback") {
+    if(p) return conflict();
+    if(!publishingKey()) return invalid("Configure the server publishing key first.");
+    if(!validTime(b.at,now)) return invalid("Choose a future time within one year.");
+    const previous=op==="rollback" ? state.previous : null;
+    if(op==="rollback" && !previous) return invalid("No previous release files available.");
+    const files=previous?.files || b.files;
+    if(!files || !Object.keys(files).length || !Object.keys(files).every(k=>Object.hasOwn(places,k) && validFile(files[k])))
+      return invalid("Choose at least one valid place file.");
+    const name=previous?.name || b.name, label=previous?.version || b.version;
+    if(typeof name!=="string" || !name.trim() || name.length>80 || typeof label!=="string" ||
+       !/^[\w. +-]{1,32}$/.test(label) || !label.trim()) return invalid("Enter a release name and version.");
+    if(b.approved!==true || !["update","maintenance","launch"].includes(b.notice) || typeof b.restart!=="boolean")
+      return invalid("Review the files and approve the release.");
+    state.plan={id:randomUUID(),name:name.trim(),version:label.trim(),files,at:b.at,phase:"scheduled",
+      restart:b.restart,notice:b.notice,results:{},rollback:!!previous};
+  } else if(op==="postpone" || op==="now" || op==="cancel") {
+    if(!p || p.phase!=="scheduled") return conflict();
+    if(op==="postpone" && (!validTime(b.at,now) || b.at<=p.at)) return invalid("Choose a later time.");
+    if(op==="cancel") state.plan=null;
+    else p.at=op==="now" ? now : b.at;
+  } else if(["open","pause","maintenance"].includes(op)) {
+    if(p && p.phase!=="scheduled") return invalid("Resolve the pending publication first.");
+    state.gate=op;
+  } else if(op==="resolve" && (running || p?.phase==="failed")) {
+    if(!b.reviewed) return invalid("Verify both public places before reopening.");
+    for(const [k,value] of Object.entries(p.results)) state.minimum[k]=value;
+    state.plan=null;
+    // Manual repair can invalidate known rollback files.
+    state.previous=null;
+    state.live=null;
+    state.gate="pause";
+  } else return invalid("Unknown release operation.");
+  const next=await save(db,revision,state,action,profile.id);
+  return next ? json({ok:true,revision:next}) : conflict();
+}

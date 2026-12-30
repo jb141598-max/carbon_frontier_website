@@ -8,6 +8,11 @@
   node_bundler = "esbuild"
 
 [[redirects]]
+  from = "/releases"
+  to = "/releases.html"
+  status = 200
+
+[[redirects]]
   from = "/board"
   to = "/board.html"
   status = 200
