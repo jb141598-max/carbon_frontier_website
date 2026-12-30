@@ -54,10 +54,20 @@
       const oldCard = editing && board?.cards.find(c => c.id === editing.id);
       const columnsChanged = JSON.stringify(next.columns) !== JSON.stringify(board?.columns);
       const changed = JSON.stringify(next) !== JSON.stringify(board);
+      const previous = board;
+      const optionsChanged = JSON.stringify(next.options) !== JSON.stringify(previous?.options);
+      const membersChanged = JSON.stringify(next.members) !== JSON.stringify(previous?.members);
       board = next;
       $("notice").textContent = "";
       main.hidden = false;
       if (changed) {
+        if (optionsChanged) updateFilter(previous);
+        if (!board.manager) {
+          $("label-dialog").close();
+          $("membership").close();
+        } else if (optionsChanged && $("label-dialog").open) renderLabels();
+        if ($("membership").open && !member(editingMember.id)) $("membership").close();
+        if ($("editor").open && (optionsChanged || membersChanged)) syncCardChoices(previous);
         render();
         if ($("editor").open && editing) {
           const card = next.cards.find(c => c.id === editing.id);
@@ -113,7 +123,7 @@
   function makeCard(card) {
     const el = button("", "card", () => edit(card));
     const meta = node("span", null, "meta");
-    meta.append(node("span", card.category, "tag " + card.category), node("span", "#" + card.id));
+    meta.append(badge(card.category, options("category").find(o => o.name === card.category)?.color), node("span", "#" + card.id));
     if (card.reply_count) {
       meta.append(node("span", card.reply_count + (card.reply_count === 1 ? " reply" : " replies"), "reply-total"));
     }
@@ -125,7 +135,15 @@
     const who = node("span", null, "who");
     if (assigned) who.append(avatar(assigned));
     who.append(node("b", assigned ? name(assigned) : "Unassigned"));
-    footer.append(node("span", card.priority + " priority", card.priority), who);
+    if (card.targets.length) {
+      const list = recipients(card);
+      who.classList.add("group-name");
+      who.textContent = groupName(card) + " (" + list.length + ")";
+      who.title = list.map(name).join(", ") || "No matches yet";
+    }
+    const priority = node("span", card.priority + " priority");
+    priority.style.color = options("priority").find(o => o.name === card.priority)?.color || "";
+    footer.append(priority, who);
     el.append(footer);
     el.draggable = true;
     el.ondragstart = event => {
@@ -171,12 +189,12 @@
     const filter = $("filter").value;
     const mine = $("mine").getAttribute("aria-pressed") === "true";
     const cards = board.cards.filter(c =>
-      (!filter || c.category === filter) && (!mine || c.assignee === board.me) &&
-      [c.title, c.description, "#" + c.id, member(c.assignee)?.username].join(" ").toLowerCase().includes(term)
+      (!filter || c.category === filter) && (!mine || matches(c, member(board.me))) &&
+      [c.title, c.description, "#" + c.id, c.category, c.priority, groupName(c), ...recipients(c).map(name)].join(" ").toLowerCase().includes(term)
     );
     $("summary").textContent = cards.length + " of " + board.cards.length + " cards";
     $("team").textContent = "Team (" + board.members.length + ")";
-    $("columns").hidden = !board.manager;
+    $("labels").hidden = $("columns").hidden = !board.manager;
     lanes.replaceChildren(...board.columns.map(({name: status, color, description}) => {
       const lane = node("section", null, "lane");
       lane.style.setProperty("--dot", color);
@@ -208,10 +226,153 @@
     }));
     updateScrollControls();
   }
-  for (const category of ["Task","Bug","Feature","Idea"]) {
-    $("filter").add(new Option(category));
-    fields.category.add(new Option(category));
+  const options = kind => board.options.filter(o => o.kind === kind);
+  const labelById = id => board.options.find(o => o.id === id);
+  function badge(text, color, cls = "") {
+    const el = node("span", text, "tag " + cls);
+    el.style.setProperty("--tag", color || "#bbb");
+    return el;
   }
+  function choices(container, kind, selected) {
+    const list = options(kind).map(option => {
+      const label = node("label");
+      label.style.setProperty("--tag", option.color);
+      const box = node("input");
+      box.type = "checkbox";
+      box.value = option.id;
+      box.checked = selected.includes(option.id);
+      label.append(box, option.name);
+      return label;
+    });
+    if (!list.length && container !== "requirements") list.push(node("small", "Add options in Labels on the board."));
+    $(container).replaceChildren(...list);
+  }
+  const checked = container => Array.from($(container).querySelectorAll(":checked"), el => Number(el.value));
+  const matches = (card, person) => !!person && (card.targets.length
+    ? card.targets.every(id => person.labels.includes(id)) : card.assignee === person.id);
+  const recipients = card => board.members.filter(m => matches(card, m));
+  const groupName = card => card.targets.map(labelById).filter(Boolean)
+    .sort((a,b) => Number(b.kind === "team") - Number(a.kind === "team")).map(o => o.name).join(" + ");
+
+  function updateFilter(previous) {
+    const prior = previous?.options.find(o => o.kind === "category" && o.name === $("filter").value);
+    $("filter").replaceChildren(new Option("All categories", ""), ...options("category").map(o => new Option(o.name)));
+    $("filter").value = labelById(prior?.id)?.name || "";
+  }
+  function setCardChoices(category, priority, assignment, tags) {
+    for (const [kind, value] of [["category",category],["priority",priority]]) {
+      const select = fields[kind];
+      select.replaceChildren(...options(kind).map(o => new Option(o.name)));
+      if (value != null) select.value = value;
+    }
+    const groups = node("optgroup");
+    groups.label = "Team categories";
+    groups.append(...options("team").map(o => new Option(o.name, "team:" + o.id)));
+    if (options("tag").length) groups.append(new Option("By tags across teams", "tagged"));
+    const people = node("optgroup");
+    people.label = "Individuals";
+    people.append(...board.members.map(m => new Option(name(m), m.id)));
+    fields.assignee.replaceChildren(new Option("Unassigned",""), groups, people);
+    fields.assignee.value = assignment;
+    choices("requirements", "tag", tags);
+    previewGroup();
+  }
+  function syncCardChoices(previous) {
+    const current = kind => {
+      const old = previous.options.find(o => o.kind === kind && o.name === fields[kind].value);
+      return labelById(old?.id)?.name || "";
+    };
+    const tags = checked("requirements");
+    setCardChoices(current("category"), current("priority"), fields.assignee.value, tags);
+    if (fields.assignee.selectedIndex < 0 || tags.some(id => !labelById(id))) {
+      fields.assignee.selectedIndex = -1;
+      previewGroup();
+      form.querySelector(".feedback").textContent = "The assignment options changed. Choose who should receive this card.";
+    }
+  }
+  function assignmentRule() {
+    const choice = fields.assignee.value;
+    if (choice.startsWith("team:")) return { assignee: null, targets: [Number(choice.slice(5)), ...checked("requirements")] };
+    if (choice === "tagged") return { assignee: null, targets: checked("requirements") };
+    return { assignee: choice || null, targets: [] };
+  }
+  function previewGroup() {
+    const choice = fields.assignee.value;
+    const byTag = choice === "tagged";
+    $("group").hidden = !byTag && !choice.startsWith("team:");
+    if ($("group").hidden) return;
+    $("tag-hint").textContent = byTag ? "Choose one or more tags. Members must have all of them."
+      : options("tag").length ? "Everyone in this category, limited to members with all selected tags." : "Everyone in this category.";
+    const rule = assignmentRule();
+    const list = recipients(rule);
+    $("matches").classList.toggle("empty-match", !list.length);
+    $("matches").textContent = !rule.targets.length ? "Select at least one tag." :
+      list.length ? list.length + (list.length === 1 ? " match · " : " matches · ") + list.map(name).join(", ")
+      : "No matches yet. This card will go to members when they match.";
+  }
+  fields.assignee.onchange = $("requirements").onchange = previewGroup;
+
+  let editingLabel, editingMember;
+  function resetLabel(option = null) {
+    editingLabel = option;
+    $("label-name").value = option?.name || "";
+    $("label-color").value = option?.color || "#8fc2ff";
+    $("label-cancel").hidden = !option;
+    $("label-submit").textContent = option ? "Save changes" : "Add label";
+    $("label-form").querySelector(".feedback").textContent = "";
+  }
+  function renderLabels() {
+    const kind = $("label-kind").value;
+    $("label-help").textContent = {
+      team: "Group people in Team, then assign cards to a whole category.",
+      tag: "Give members tags in Team to narrow assignments by device, equipment or skills.",
+      category: "These labels appear on cards and in the category filter.",
+      priority: "Choose how to describe and color the urgency of a card."
+    }[kind];
+    const list = options(kind);
+    $("label-list").replaceChildren(...list.map(option => {
+      const row = node("div", null, "column-row");
+      const dot = node("span", null, "column-dot");
+      dot.style.backgroundColor = option.color;
+      const remove = button("Delete", "delete-column", () => {
+        if (confirm("Delete “" + option.name + "”?")) {
+          mutate({ action: "delete_option", ...option }, () => resetLabel());
+        }
+      });
+      remove.disabled = list.length === 1 && ["category", "priority"].includes(kind);
+      row.append(dot, node("strong", option.name), button("Edit", "", () => {
+        resetLabel(option);
+        $("label-name").focus();
+      }), remove);
+      return row;
+    }));
+  }
+  $("label-kind").onchange = () => { resetLabel(); renderLabels(); };
+  $("labels").onclick = () => {
+    $("label-kind").onchange();
+    $("label-dialog").showModal();
+  };
+  $("label-cancel").onclick = () => resetLabel();
+  $("label-form").onsubmit = event => {
+    event.preventDefault();
+    mutate({ action: editingLabel ? "edit_option" : "add_option", id: editingLabel?.id, version: editingLabel?.version,
+      kind: $("label-kind").value, name: $("label-name").value, color: $("label-color").value }, () => resetLabel());
+  };
+  function editMembership(m) {
+    editingMember = m;
+    $("membership-title").textContent = name(m);
+    $("membership").querySelector(".feedback").textContent = "";
+    choices("member-teams", "team", m.labels);
+    choices("member-tags", "tag", m.labels);
+    $("membership").showModal();
+  }
+  $("membership-cancel").onclick = () => $("membership").close();
+  $("membership-form").onsubmit = event => {
+    event.preventDefault();
+    mutate({ action: "label_member", id: editingMember.id, version: editingMember.labelsVersion,
+      labels: [...checked("member-teams"), ...checked("member-tags")] },
+      () => $("membership").close(), $("membership").querySelector(".feedback"));
+  };
   const replyForm = $("reply-form");
   let threadRequest = 0;
   function makeReply(card, reply) {
@@ -298,15 +459,15 @@
       "Updated " + new Date(card.updated_at).toLocaleString() : "";
     form.querySelector(".feedback").textContent = "";
     $("remove").hidden = !card;
-    fields.assignee.replaceChildren(new Option("Unassigned",""), ...board.members.map(m => new Option(name(m),m.id)));
     fields.title.value = card?.title || "";
     fields.description.value = card?.description || "";
-    fields.category.value = card?.category || $("filter").value || "Task";
-    fields.priority.value = card?.priority || "Normal";
+    const team = card?.targets.map(labelById).find(o => o?.kind === "team");
+    const assignment = team ? "team:" + team.id : card?.targets.length ? "tagged" :
+      card ? member(card.assignee)?.id || "" : $("mine").getAttribute("aria-pressed") === "true" ? board.me : "";
+    setCardChoices(card?.category || $("filter").value || options("category").find(o => o.name === "Task")?.name,
+      card?.priority || options("priority").find(o => o.name === "Normal")?.name, assignment, card?.targets || []);
     fields.status.required = true;
     fields.status.value = card?.status || status;
-    fields.assignee.value = card ? member(card.assignee)?.id || "" :
-      $("mine").getAttribute("aria-pressed") === "true" ? board.me : "";
     $("discussion").hidden = !card;
     $("editor").classList.toggle("has-thread", !!card);
     replyForm.reset();
@@ -316,12 +477,16 @@
   }
   form.onsubmit = event => {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(form));
+    const data = { ...Object.fromEntries(new FormData(form)), ...assignmentRule() };
+    if (fields.assignee.selectedIndex < 0 || (fields.assignee.value === "tagged" && !data.targets.length)) {
+      form.querySelector(".feedback").textContent = "Choose an assignment or select at least one member tag.";
+      return;
+    }
     mutate({ ...data, action: editing ? "update" : "create", id: editing?.id, version: editing?.version }, () => {
       $("editor").close();
       $("search").value = "";
       if ($("filter").value !== data.category) $("filter").value = "";
-      if (data.assignee !== board.me) $("mine").setAttribute("aria-pressed","false");
+      if (!matches(data, member(board.me))) $("mine").setAttribute("aria-pressed","false");
     });
   };
   $("remove").onclick = () => {
@@ -440,9 +605,17 @@
     $("grant").hidden = $("access-note").hidden = !board.manager;
     $("members").replaceChildren(...board.members.map(m => {
       const row = node("div", null, "member");
-      const username = node("span", name(m));
+      const username = node("span", name(m), "identity");
       if (m.email) username.append(node("small", m.email));
+      if (m.labels.length) {
+        const labels = node("span", null, "tags");
+        for (const option of m.labels.map(labelById).filter(Boolean)) {
+          labels.append(badge(option.name, option.color, option.kind === "team" ? "team-label" : ""));
+        }
+        username.append(labels);
+      }
       row.append(avatar(m), username, node("span", m.role.replace("_"," "), "role"));
+      if (board.manager) row.append(button("Edit labels", "", () => editMembership(m)));
       if (m.grant) row.append(button("Remove", "", () => {
         if (confirm("Remove the board role for " + name(m) + "?")) mutate({ action: "revoke", id: m.id });
       }));

@@ -9,10 +9,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=4">
+  <link rel="stylesheet" href="/board.css?v=5">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=4"></script>
+  <script defer src="/board.js?v=5"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -45,6 +45,7 @@
         <h1>Team board</h1>
       </div>
       <div class="bar">
+        <button id="labels" type="button" hidden>Labels</button>
         <button id="columns" type="button" hidden>Columns</button>
         <button id="team" type="button">Team</button>
         <button id="create" class="primary" type="button">＋ New card</button>
@@ -69,11 +70,17 @@
       <label>Title<input name="title" required maxlength="120" placeholder="What needs doing?" autofocus></label>
       <label>Description<textarea name="description" rows="5" maxlength="5000" placeholder="Add context, steps to reproduce, or what success looks like."></textarea></label>
       <div class="grid">
-        <label>Category<select name="category"></select></label>
-        <label>Priority<select name="priority"><option>Low</option><option selected>Normal</option><option>High</option><option>Urgent</option></select></label>
+        <label>Category<select name="category" required></select></label>
+        <label>Priority<select name="priority" required></select></label>
         <label>Status<select name="status"></select></label>
         <label>Assign to<select name="assignee"></select></label>
       </div>
+      <fieldset id="group" hidden>
+        <legend>Group assignment</legend>
+        <small id="tag-hint"></small>
+        <div class="choices" id="requirements"></div>
+        <p id="matches" aria-live="polite"></p>
+      </fieldset>
       <small id="byline"></small>
       <p class="feedback" role="alert"></p>
       <div class="bar"><button id="remove" type="button">Delete</button><button class="primary" id="save">Save card</button></div>
@@ -122,6 +129,40 @@
         <button id="column-cancel" type="button" hidden>Cancel</button>
         <button id="column-submit" type="submit" class="primary">Add column</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="label-dialog" aria-labelledby="labels-title">
+    <div class="bar"><h2 id="labels-title">Manage labels</h2><button class="close" type="button" aria-label="Close">×</button></div>
+    <label>Label type
+      <select id="label-kind">
+        <option value="team">Team categories</option>
+        <option value="tag">Member tags</option>
+        <option value="category">Card categories</option>
+        <option value="priority">Card priorities</option>
+      </select>
+    </label>
+    <small id="label-help"></small>
+    <div id="label-list"></div>
+    <form id="label-form">
+      <div class="label-fields">
+        <label>Name<input id="label-name" required maxlength="40"></label>
+        <label>Color<input id="label-color" type="color"></label>
+      </div>
+      <p class="feedback" role="alert"></p>
+      <div class="bar">
+        <button id="label-cancel" type="button" hidden>Cancel</button>
+        <button id="label-submit" class="primary">Add label</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="membership" aria-labelledby="membership-title">
+    <div class="bar"><h2 id="membership-title"></h2><button class="close" type="button" aria-label="Close">×</button></div>
+    <small>These labels determine group assignments. They don’t change access.</small>
+    <form id="membership-form">
+      <fieldset><legend>Team categories</legend><div class="choices" id="member-teams"></div></fieldset>
+      <fieldset><legend>Member tags</legend><div class="choices" id="member-tags"></div></fieldset>
+      <p class="feedback" role="alert"></p>
+      <div class="bar"><button type="button" id="membership-cancel">Cancel</button><button class="primary">Save labels</button></div>
     </form>
   </dialog>
   <dialog id="people" aria-labelledby="team-title">

@@ -13,6 +13,11 @@ function stub(role, staff = false, wikiRole = "wiki_editor") {
       if (sql.includes("FROM wiki_settings")) return { rows: [{ visibility: "public", editing_mode: "open" }] };
       if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: wikiRole }] : [] };
       if (sql.includes("FROM cf_profiles")) return { rows: [member] };
+      if (sql.includes("FROM cf_board_options")) return { rows: [
+        { id: 1, kind: "team", name: "PC" }, { id: 2, kind: "team", name: "Mobile" },
+        { id: 3, kind: "tag", name: "Mouse" }, { id: 4, kind: "category", name: "Regression" },
+        { id: 5, kind: "priority", name: "Critical" }
+      ] };
       if (sql.includes("FROM cf_board_columns") && (role || staff)) return { rows: [{ id: 1, name: "Backlog", color: "#aca9bc", description: "New requests", version: 1, cards: [] }] };
       throw new Error("Unexpected query " + sql);
     },
@@ -213,4 +218,43 @@ test("reply deletion respects the card, author and server-side role", async () =
     });
     assert.equal(result.status, manager ? 200 : 404);
   }
+});
+
+test("only managers can edit options or label team members", async () => {
+  for (const client of [stub("tester"), stub("developer"), stub("contributor"), stub(null, true)]) {
+    for (const action of ["add_option", "edit_option", "delete_option", "label_member"]) {
+      assert.equal((await boardRequest(client, account, false, { action, manager: true })).status, 403);
+    }
+  }
+  const admin = stub(null, true, "admin");
+  const run = body => boardRequest(admin, account, false, body);
+  const add = { action: "add_option", kind: "tag", color: "#88aced", name: "Mouse" };
+  for (const invalid of [{ name: " " }, { color: "blue" }, { kind: "role" }]) {
+    assert.equal((await run({ ...add, ...invalid })).status, 400);
+  }
+  const member = { action: "label_member", id: profile.id, version: 1, labels: [1, 2, 3] };
+  for (const invalid of [{ id: "outsider" }, { labels: [4] }, { labels: [1, 1] }, { labels: [0] }]) {
+    assert.equal((await run({ ...member, ...invalid })).status, 400);
+  }
+});
+
+test("cards accept custom labels and group targets, and reject ambiguous or invalid assignments", async () => {
+  const client = stub("tester");
+  const run = body => boardRequest(client, account, false, body);
+  const card = { action: "create", title: "Check controls", category: "Regression", priority: "Critical",
+    status: "Backlog", targets: [1, 3] };
+  for (const invalid of [{ assignee: profile.id }, { targets: [1,2] }, { targets: [4] }, { targets: [3,3] },
+    { targets: [60] }, { targets: "1" }, { priority: "Regression" }, { category: "Critical" }]) {
+    assert.equal((await run({ ...card, ...invalid })).status, 400);
+  }
+  const query = client.query;
+  const targets = [];
+  client.query = async (sql, params) => {
+    if (sql.startsWith("SELECT")) return query(sql);
+    if (sql.startsWith("INSERT INTO cf_cards")) return { rows: [{ id: 17 }] };
+    if (sql.startsWith("INSERT INTO cf_card_targets")) targets.push(params);
+    else assert.ok(["BEGIN", "COMMIT"].includes(sql));
+  };
+  for (const ids of [[1,3], [1], [3]]) assert.equal((await run({ ...card, targets: ids })).status, 200);
+  assert.deepEqual(targets, [[17,[1,3]], [17,[1]], [17,[3]]]);
 });

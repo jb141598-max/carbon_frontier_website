@@ -34,11 +34,12 @@ async function saveProfile(client, email, body) {
 
 async function team(client, state, manager) {
   const result = await client.query(
-    `SELECT * FROM cf_profiles WHERE board_role IS NOT NULL OR email=ANY($1::text[])
+    `SELECT p.*, ARRAY(SELECT option_id FROM cf_member_labels WHERE member_id=p.id ORDER BY option_id) AS labels
+     FROM cf_profiles p WHERE board_role IS NOT NULL OR email=ANY($1::text[])
      ORDER BY lower(username),id`, [state.members.map(member => member.email)]
   );
   return result.rows.map(row => ({
-    id: row.id, username: displayName(row),
+    id: row.id, username: displayName(row), labels: row.labels, labelsVersion: row.labels_version,
     role: findRole(state, row.email) || row.board_role,
     ...(manager && !row.hide_email ? { email: row.email } : {}),
     ...(manager && row.board_role ? { grant: row.board_role } : {}),
@@ -101,27 +102,85 @@ async function reorderColumns(client, { previous, order }, rows) {
   return json({ ok: true });
 }
 
-async function changeLayout(client, body) {
+async function transaction(client, work) {
   await client.query("BEGIN");
   let committed = false;
   try {
+    const result = await work();
+    if (result.ok) {
+      await client.query("COMMIT");
+      committed = true;
+    }
+    return result;
+  } finally {
+    if (!committed) await client.query("ROLLBACK");
+  }
+}
+
+async function manageOption(client, { action, kind, id, version, name, color }) {
+  if (!["team", "tag", "category", "priority"].includes(kind)) return error("Choose a label type.");
+  if (action !== "add_option" && (!validId(id) || !validId(version))) return error("Choose a current label.");
+  const stale = () => error("This label changed. Reopen Labels and try again.", 409);
+  if (action === "delete_option") {
+    return transaction(client, async () => {
+      const { rows } = await client.query(
+        "SELECT id,version FROM cf_board_options WHERE kind=$1 ORDER BY id FOR UPDATE", [kind]
+      );
+      if (!rows.some(o => o.id === id && o.version === version)) return stale();
+      if (rows.length === 1 && ["category","priority"].includes(kind)) {
+        return error("Keep at least one card category and one priority.");
+      }
+      // Foreign keys protect both member labels and assignment rules.
+      await client.query("DELETE FROM cf_board_options WHERE id=$1", [id]);
+      return json({ ok: true });
+    });
+  }
+  name = typeof name === "string" && name.trim().replace(/\s+/g, " ");
+  if (!name || name.length > 40 || name.includes("\0")) return error("Use a label name between 1 and 40 characters.");
+  if (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color)) return error("Choose a valid color.");
+  const result = action === "add_option"
+    ? await client.query("INSERT INTO cf_board_options(kind,name,color) VALUES ($1,$2,$3) RETURNING id", [kind,name,color])
+    : await client.query(
+      `UPDATE cf_board_options SET name=$2,color=$3,version=version+1
+       WHERE kind=$1 AND id=$4 AND version=$5 RETURNING id`, [kind,name,color,id,version]
+    );
+  return result.rows.length ? json({ ok: true, id: result.rows[0].id }) : stale();
+}
+
+function validLabels(ids, options, singleTeam = false) {
+  if (!Array.isArray(ids) || ids.length > options.length || !ids.every(validId)) return false;
+  const selected = options.filter(o => ids.includes(o.id));
+  return selected.length === ids.length && selected.every(o => ["team","tag"].includes(o.kind)) &&
+    (!singleTeam || selected.filter(o => o.kind === "team").length <= 1);
+}
+
+async function labelMember(client, body, members, options) {
+  if (!members.some(m => m.id === body.id)) return error("Choose a current team member.");
+  if (!validId(body.version) || !validLabels(body.labels, options)) return error("Choose current team categories and tags.");
+  return transaction(client, async () => {
+    const result = await client.query(
+      "UPDATE cf_profiles SET labels_version=labels_version+1 WHERE id=$1 AND labels_version=$2 RETURNING id",
+      [body.id, body.version]
+    );
+    if (!result.rows.length) return error("This member changed. Reopen their labels.", 409);
+    await client.query("DELETE FROM cf_member_labels WHERE member_id=$1", [body.id]);
+    await client.query("INSERT INTO cf_member_labels(member_id,option_id) SELECT $1,unnest($2::int[])", [body.id, body.labels]);
+    return json({ ok: true });
+  });
+}
+
+async function changeLayout(client, body) {
+  return transaction(client, async () => {
     // Lock in ID order for both operations, then read the latest display order.
     const { rows } = await client.query(
       `SELECT * FROM (
          SELECT id,name,version,sort_order FROM cf_board_columns ORDER BY id FOR UPDATE
        ) AS locked ORDER BY sort_order NULLS LAST,id`
     );
-    const response = body.action === "reorder_columns"
-      ? await reorderColumns(client, body, rows)
-      : await deleteColumn(client, body, rows);
-    if (response.ok) {
-      await client.query("COMMIT");
-      committed = true;
-    }
-    return response;
-  } finally {
-    if (!committed) await client.query("ROLLBACK");
-  }
+    return body.action === "reorder_columns"
+      ? reorderColumns(client, body, rows)
+      : deleteColumn(client, body, rows);
+  });
 }
 
 async function manageColumn(client, body) {
@@ -147,7 +206,7 @@ async function manageColumn(client, body) {
   return result.rows.length ? json({ ok: true }) : error("This column has changed. Reopen Columns.", 409);
 }
 
-async function mutateCard(client, body, members, actor) {
+async function mutateCard(client, body, members, actor, options) {
   const { action, id, version, category, status, priority, assignee } = body;
   if (!["create", "update", "delete"].includes(action)) return error("Unknown board action.");
   if (action !== "create" && (!Number.isSafeInteger(id) || !Number.isSafeInteger(version))) {
@@ -160,24 +219,40 @@ async function mutateCard(client, body, members, actor) {
     const title = typeof body.title === "string" && body.title.trim();
     const description = typeof body.description === "string" ? body.description.trim() : "";
     if (!title || title.length > 120 || description.length > 5000 ||
-        !["Bug","Task","Feature","Idea"].includes(category) ||
+        !options.some(o => o.kind === "category" && o.name === category) ||
         typeof status !== "string" || !status || status.length > 40 ||
-        !["Low","Normal","High","Urgent"].includes(priority)) return error("Check the card fields.");
+        !options.some(o => o.kind === "priority" && o.name === priority)) return error("Check the card fields.");
     if (assignee && !members.some(member => member.id === assignee)) return error("Choose a current team member.");
+    const targets = body.targets === undefined ? [] : body.targets;
+    if (!validLabels(targets, options, true) || (assignee && targets.length)) {
+      return error("Choose an individual or one team category with optional member tags.");
+    }
     const fields = [title, description, category, status, priority, assignee || null];
-    result = action === "create"
-      ? await client.query(
-        `INSERT INTO cf_cards(title,description,category,status,priority,assignee,creator)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [...fields, actor])
-      : await client.query(
-        `UPDATE cf_cards SET title=$1,description=$2,category=$3,status=$4,priority=$5,
-           assignee=$6,updated_at=NOW(),version=version+1 WHERE id=$7 AND version=$8 RETURNING id`,
-        [...fields, id, version]);
+    return transaction(client, async () => {
+      const saved = action === "create"
+        ? await client.query(
+          `INSERT INTO cf_cards(title,description,category,status,priority,assignee,creator)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [...fields, actor])
+        : await client.query(
+          `UPDATE cf_cards SET title=$1,description=$2,category=$3,status=$4,priority=$5,
+             assignee=$6,updated_at=NOW(),version=version+1 WHERE id=$7 AND version=$8 RETURNING id`,
+          [...fields, id, version]);
+      const cardId = saved.rows[0]?.id;
+      if (!cardId) return cardConflict();
+      // Older clients have no group controls. Preserve group rules on unrelated edits.
+      if (action === "update" && (body.targets !== undefined || assignee)) {
+        await client.query("DELETE FROM cf_card_targets WHERE card_id=$1", [cardId]);
+      }
+      if (targets.length) await client.query(
+        "INSERT INTO cf_card_targets(card_id,option_id) SELECT $1,unnest($2::int[])", [cardId, targets]
+      );
+      return json({ ok: true, id: cardId });
+    });
   }
-  return result.rows.length ? json({ ok: true, id: result.rows[0].id })
-    : error("Someone changed or removed this card. Reopen it to see the latest version.", 409);
+  return result.rows.length ? json({ ok: true, id }) : cardConflict();
 }
 
+const cardConflict = () => error("Someone changed or removed this card. Reopen it to see the latest version.", 409);
 const validId = id => Number.isInteger(id) && id > 0 && id <= 2147483647;
 
 async function cardReplies(client, body, actor, manager) {
@@ -235,14 +310,21 @@ export async function boardRequest(client, account, profileOnly, body) {
   if (columnActions.has(body?.action)) {
     return manager ? manageColumn(client, body) : error("Only owners and admins can manage columns.", 403);
   }
+  if (["add_option", "edit_option", "delete_option", "label_member"].includes(body?.action)) {
+    if (!manager) return error("Only owners and admins can manage labels.", 403);
+    if (body.action !== "label_member") return manageOption(client, body);
+  }
   const members = await team(client, state, manager);
-  if (body) return mutateCard(client, body, members, profile.id);
+  const { rows: options } = await client.query("SELECT * FROM cf_board_options ORDER BY id");
+  if (body?.action === "label_member") return labelMember(client, body, members, options);
+  if (body) return mutateCard(client, body, members, profile.id, options);
   // Read the columns and their cards from a single consistent snapshot.
   const { rows } = await client.query(
     `SELECT c.id,c.name,c.color,c.description,c.version,
        COALESCE(json_agg(k ORDER BY k.updated_at DESC,k.id DESC) FILTER (WHERE k.id IS NOT NULL),'[]') AS cards
      FROM cf_board_columns c LEFT JOIN (
-       SELECT card.*,summary.reply_count,summary.last_reply,summary.verdict
+       SELECT card.*,ARRAY(SELECT option_id FROM cf_card_targets WHERE card_id=card.id ORDER BY option_id) AS targets,
+         summary.reply_count,summary.last_reply,summary.verdict
        FROM cf_cards card LEFT JOIN (
          SELECT card_id,count(*)::int AS reply_count,max(id) AS last_reply,
            (array_agg(kind ORDER BY id DESC) FILTER (WHERE kind <> 'comment'))[1] AS verdict
@@ -252,7 +334,7 @@ export async function boardRequest(client, account, profileOnly, body) {
      GROUP BY c.id ORDER BY c.sort_order NULLS LAST,c.id`
   );
   const columns = rows.map(({ cards, ...column }) => column);
-  return json({ me: profile.id, manager, members, columns, cards: rows.flatMap(row => row.cards) });
+  return json({ me: profile.id, manager, members, options, columns, cards: rows.flatMap(row => row.cards) });
 }
 
 export default async function handler(request) {
@@ -277,6 +359,13 @@ export default async function handler(request) {
       return error("That column name is already in use.", 409);
     }
     if (err.constraint === "cf_card_column") return error("That column changed. Refresh the board and try again.", 409);
+    if (["cf_option_name","cf_board_options_kind_name_key"].includes(err.constraint)) {
+      return error("That label already exists in this list.", 409);
+    }
+    if (err.code === "23503" && body?.action === "delete_option") {
+      return error("This label is in use. Remove it from members and cards first.", 409);
+    }
+    if (err.code === "23503") return error("A selection changed. Refresh the board and try again.", 409);
     if (err.constraint === "cf_username") return error(nameTaken, 409);
     console.error("Team board request failed", err.code);
     return error("Unable to reach the team workspace. Please try again.", 503);
