@@ -109,6 +109,9 @@ test("a test push displays its own fixed message and opens the inbox without a c
   handlers.push({ data:{ json:()=>({kind:"test",card:12,notice:23}) }, waitUntil });
   await task;
   assert.match(message.body, /^Test successful!/);
+  handlers.push({ data:{ json:()=>({kind:"test",supportTest:true}) }, waitUntil });
+  await task;
+  assert.match(message.body, /^Moderator test received/);
   handlers.notificationclick({ notification:{...message,close(){}}, waitUntil });
   await task;
   assert.equal(opened,"https://carbonfrontier.net/board?inbox=1");
@@ -131,7 +134,10 @@ test("test and assignment pushes request sound and signal only open board tabs",
   }));
   await send({kind:"test",testId:"current"});
   await send({kind:"assignment",card:8,notice:77});
-  assert.equal(messages.length,4);
+  await send({kind:"test",supportTest:true,testId:"support"});
+  assert.equal(messages.length,6);
+  assert.equal(messages[4].supportTest,true);
+  assert.equal(messages[4].testId,"support");
   assert.equal(messages[0].testId,"current");
   assert.equal(messages[2].notice,77);
   assert.ok(messages.every(m=>m.type==="cf-board-push" && m.shown));

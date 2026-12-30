@@ -157,7 +157,7 @@ export async function deliverPush(pool, ids) {
   }));
 }
 
-async function sendPush(db, device, payload) {
+export async function sendPush(db, device, payload) {
   const { endpoint, p256dh, auth } = device;
   if (!validEndpoint(endpoint)) return "failed";
   try {

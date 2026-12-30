@@ -232,13 +232,18 @@
   function chimeForNotice(id) {
     if (!board || !Number.isSafeInteger(id) || id <= lastNotice) return;
     lastNotice = id;
+    chimeOnce(id, false);
+  }
+  function chimeOnce(id, test) {
     if (!Number(volume.value) || audio?.state !== "running") return;
     // Coalesce push and polling, including when the same board is open in multiple tabs.
-    const key = "cf-chimed-" + board.me;
+    const prefix = test ? "cf-support-test-" : "cf-chimed-";
+    const key = prefix + board.me;
     const playOnce = () => {
-      if (!board || key !== "cf-chimed-" + board.me) return;
+      if (!board || key !== prefix + board.me) return;
       try {
-        if (Number(localStorage.getItem(key)) >= id) return;
+        const previous = localStorage.getItem(key);
+        if (test ? previous === id : Number(previous) >= id) return;
         localStorage.setItem(key, String(id));
       } catch {}
       strike();
@@ -250,6 +255,7 @@
     const data = event.data;
     if (!board || data?.type !== "cf-board-push") return;
     if (data.kind === "test") {
+      if (data.supportTest && data.testId) return chimeOnce(data.testId, true);
       if (!pendingTest || data.testId !== pendingTest) return;
       clearTimeout(testTimer);
       pendingTest = null;

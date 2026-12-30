@@ -76,7 +76,56 @@ test("Roblox reads its own link, refuses new pairing while linked and unlinks on
 });
 test("invalid moderator requests never touch the database", async () => {
   for (const body of [{action:"status",moderator:1}, {action:"unlink",moderator:"123"},
-    {action:"unlink",moderator:"123",member:"invalid"}]) {
+    {action:"unlink",moderator:"123",member:"invalid"}, {action:"test",moderator:"123"},
+    {action:"test",moderator:"0",member:randomUUID()}]) {
     assert.equal((await receiveSupport(null, body)).status,400);
   }
+});
+
+test("support tests use only the current link and never create a call or inbox item", async () => {
+  const member = randomUUID();
+  const body = { action:"test", moderator:"123", member, moderators:["999"], endpoint:"ignored" };
+  const account = { member_id:member, username:"BoardUser", allowed:true, registered:true };
+  const device = { ...account, endpoint:"first", private_key:"private" };
+  let rows = [], current = [];
+  const pool = { async query(sql, args) {
+    assert.doesNotMatch(sql, /INSERT|DELETE/);
+    if (sql.includes("UPDATE cf_push_devices")) {
+      assert.match(sql, /l.moderator=\$1 AND l.member_id=\$2::uuid/);
+      assert.match(sql, /wiki_members/);
+      assert.match(sql, /a.allowed AND d.member_id=a.member_id/);
+      assert.match(sql, /last_test_at < NOW\(\) - INTERVAL '10 seconds'/);
+      assert.deepEqual(args, ["123",member]);
+      return { rows };
+    }
+    assert.deepEqual(args, ["123"]);
+    return { rows:current };
+  }};
+  const sent = [];
+  const run = async () => (await receiveSupport(pool, body, assert.fail, async (_, d, payload) => {
+    sent.push([d.endpoint,payload]);
+    return d.status || "accepted";
+  })).json();
+  assert.deepEqual(await run(), { ok:true, linked:false, test:"changed" });
+  current = [{ ...account, member_id:randomUUID() }];
+  assert.equal((await run()).test,"changed");
+  rows = [{ ...account, allowed:false }];
+  assert.equal((await run()).test,"ineligible");
+  rows = [{ ...account, registered:false }];
+  assert.equal((await run()).test,"disabled");
+  rows = [account];
+  assert.equal((await run()).test,"cooldown");
+  assert.equal(sent.length,0);
+  rows = [device, { ...device, endpoint:"second" }];
+  assert.deepEqual(await run(), { ok:true, linked:true, member, username:"BoardUser", test:"sent", accepted:2 });
+  assert.deepEqual(sent.map(([url]) => url),["first","second"]);
+  const { testId } = sent[0][1];
+  assert.match(testId,/^[a-f0-9-]{36}$/);
+  for (const [,payload] of sent) assert.deepEqual(payload,{kind:"test",supportTest:true,testId});
+  rows[1].status = "failed";
+  assert.equal((await run()).test,"partial");
+  rows = [rows[1]];
+  assert.equal((await run()).test,"failed");
+  rows[0].status = "expired";
+  assert.equal((await run()).test,"disabled");
 });

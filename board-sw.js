@@ -8,7 +8,8 @@ async function notify(data) {
   const test = data.kind === "test";
   const labels = { assignment: "You were assigned card", change: "Your assignment changed on card", reply: "New reply on card" };
   const card = !test && Number.isSafeInteger(data.card) && data.card > 0 ? data.card : null;
-  const body = test ? "Test successful! Board notifications are working on this device." :
+  const body = test && data.supportTest ? "Moderator test received. This device can receive support call alerts." :
+    test ? "Test successful! Board notifications are working on this device." :
     data.kind === "support" ? "New moderator call. Open Support calls in the Roblox main menu." :
     card ? labels[data.kind] + " #" + card : data.total + " new board notifications";
   let shown = false;
@@ -24,7 +25,8 @@ async function notify(data) {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const client of windows) {
       if (!/^\/board(?:\.html|\/)?$/.test(new URL(client.url).pathname)) continue;
-      client.postMessage({ type: "cf-board-push", kind: data.kind, notice: data.notice, testId: data.testId, shown });
+      client.postMessage({ type: "cf-board-push", kind: data.kind, notice: data.notice,
+        testId: data.testId, supportTest: data.supportTest, shown });
     }
   }
 }
