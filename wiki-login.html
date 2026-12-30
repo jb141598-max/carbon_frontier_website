@@ -151,7 +151,9 @@
       }
     </style>
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools" />
-</head>
+  <link rel="stylesheet" href="/cf-account.css" />
+    <script defer src="/cf-account.js"></script>
+  </head>
   <body>
     <header class="cf-unified-topbar cf-tools-topbar" role="banner">
           <nav class="topbar-nav" aria-label="Primary navigation">
@@ -210,7 +212,10 @@
           <h2>Create account</h2>
           <p class="panel-copy">Choose a password, then verify your email with a 6-digit code.</p>
           <form id="register-form">
+            <label>Username<input id="register-username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" title="3 to 24 letters, numbers or underscores" placeholder="3–24 letters, numbers or underscores" required /></label>
             <label>Email<input id="register-email" type="email" autocomplete="email" required /></label>
+            <label style="display:flex;align-items:center;gap:9px"><input type="checkbox" style="width:18px;height:18px;margin:0;accent-color:#de3545" id="register-hide-email" checked /> Hide email</label>
+            <small>Show your username instead of your email in site tools, including to staff. We still use your email for sign-in and verification.</small>
             <label>Password<input id="register-password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required /></label>
             <label>Confirm password<input id="register-password-confirm" type="password" autocomplete="new-password" minlength="10" maxlength="128" required /></label>
             <button class="button primary" type="submit">Send verification code</button>
@@ -247,7 +252,7 @@
     </main>
 
     <!-- Absolute path works from both /login and the legacy /wiki/login route. -->
-    <script src="/wiki-login.js?v=2" defer></script>
+    <script src="/wiki-login.js?v=3" defer></script>
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
 </body>
 </html>

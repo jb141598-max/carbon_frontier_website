@@ -2620,6 +2620,8 @@
         .document-toolbar { top:0; border-radius: 14px 14px 0 0; }
       }
     </style>
+  <link rel="stylesheet" href="/cf-account.css" />
+    <script defer src="/cf-account.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#wiki-main">Skip to wiki article</a>
@@ -3653,6 +3655,7 @@
         wikiState.account = account;
         wikiState.idToken = account.idToken;
         saveAuthSession(account);
+        window.dispatchEvent(new Event("cf-session"));
         closeAccountMenu();
         loadWikiAccess();
       }
@@ -3714,6 +3717,7 @@
         wikiState.access = null;
         wikiState.accessPanelOpen = false;
         saveAuthSession(null);
+        window.dispatchEvent(new Event("cf-session"));
         window.google?.accounts?.id?.disableAutoSelect?.();
         closeAccountMenu();
         loadWikiAccess();
@@ -4159,6 +4163,7 @@
             wikiState.account = null;
             wikiState.idToken = "";
             saveAuthSession(null);
+            window.dispatchEvent(new Event("cf-session"));
             try {
               wikiState.access = await requestWikiAccess();
               renderWikiAccess();

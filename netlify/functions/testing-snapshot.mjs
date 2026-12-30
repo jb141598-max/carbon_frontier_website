@@ -1,3 +1,4 @@
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { getStore } from "@netlify/blobs";
 import { getDatabase } from "@netlify/database";
@@ -442,7 +443,7 @@ async function loadWikiSnapshot() {
   }
 }
 
-export default async function handler(request) {
+async function handler(request) {
   const origin = allowedOrigin(request);
   if (origin === null) {
     return json({ error: "This testing connection is only available to local Cursor previews." }, 403, "");
@@ -514,3 +515,5 @@ export default async function handler(request) {
     return json({ error: "The live testing copy could not be created." }, 500, origin);
   }
 }
+
+export default privateIdentities(handler);

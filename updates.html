@@ -1497,6 +1497,8 @@
       }
     </style>
     <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools" />
+  <link rel="stylesheet" href="/cf-account.css" />
+    <script defer src="/cf-account.js"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -2161,6 +2163,7 @@
         updatesState.authAccount = account;
         updatesState.authIdToken = account.idToken;
         saveAuthSession(account);
+        window.dispatchEvent(new Event("cf-session"));
         await refreshSiteAccess();
         elements.authNote.textContent = "";
         syncAccountMenu();
@@ -2224,6 +2227,7 @@
         updatesState.canManageSite = false;
         updatesState.accessChecked = true;
         saveAuthSession(null);
+        window.dispatchEvent(new Event("cf-session"));
         window.google?.accounts?.id?.disableAutoSelect?.();
         syncAccountMenu();
         updateAdminUI();
@@ -3527,6 +3531,7 @@
           updatesState.authAccount = null;
           updatesState.authIdToken = "";
           saveAuthSession(null);
+          window.dispatchEvent(new Event("cf-session"));
           syncAccountMenu();
           updateAdminUI();
           return {
@@ -3680,6 +3685,7 @@
           updatesState.canManageSite = false;
           updatesState.accessChecked = true;
           saveAuthSession(null);
+          window.dispatchEvent(new Event("cf-session"));
         }
 
         const currentAccount = getCurrentAccount();

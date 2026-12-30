@@ -1,0 +1,17 @@
+.topbar-actions .cf-board-link {
+  display:inline-flex;align-items:center;gap:8px;border:1px solid #644149;
+  min-height:43px;padding:0 14px;border-radius:11px;color:#fff;background:#302127;
+  font:700 14px Play,Arial,sans-serif;text-decoration:none;white-space:nowrap;
+}
+.cf-board-link svg {color:#ff6a79}
+.topbar-actions .cf-board-link:hover,.topbar-actions .cf-board-link[aria-current] {background:#52212b;border-color:#e34758}
+.cf-profile {display:grid;gap:8px;padding:9px 12px 12px;border-bottom:1px solid #3b383c;font:14px/1.4 Play,Arial,sans-serif;color:#fafafa;text-align:left}
+.cf-profile strong {overflow-wrap:anywhere}
+.cf-profile :is([hidden],:empty:not(input)) {display:none!important}
+.cf-profile label {display:block;margin:0;font:inherit;letter-spacing:normal;text-transform:none;color:inherit}
+.cf-profile input[type=checkbox] {width:16px;height:16px;vertical-align:middle;accent-color:#e83246;margin:0 6px 2px 0}
+.cf-profile input[name],.cf-profile button {display:block;width:100%;padding:9px;margin:6px 0 0;color:white;background:#242427;border:1px solid #49474a;border-radius:7px;font:inherit}
+.cf-profile button {cursor:pointer;background:#842534}
+.cf-profile small {color:#bdb8bf}
+.cf-profile span {color:#ffb7bc}
+#wiki-site-menu {max-height:75vh;overflow-y:auto}

@@ -88,6 +88,7 @@
   }
 
   function emailSpoiler(email) {
+    if (email?.startsWith("@")) return escapeHtml(email);
     return `<button class="email-spoiler" type="button" data-email-spoiler aria-pressed="false" aria-label="Reveal hidden email address">
       <span class="email-spoiler-text">${escapeHtml(email)}</span><span class="email-spoiler-cover">Hidden email</span>
     </button>`;

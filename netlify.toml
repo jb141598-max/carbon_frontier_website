@@ -7,6 +7,16 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
+[[redirects]]
+  from = "/board"
+  to = "/board.html"
+  status = 200
+
+[[redirects]]
+  from = "/board/"
+  to = "/board.html"
+  status = 200
+
 # Shared Carbon Frontier email/password account page. Keep this before
 # the broad /:slug updates fallback near the end of this file.
 [[redirects]]

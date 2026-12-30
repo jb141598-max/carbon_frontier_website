@@ -1,3 +1,4 @@
+import { usernameOf, usernameError, nameTaken } from "./_shared/profiles.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   createHmac,
@@ -199,7 +200,7 @@ async function sendVerificationEmail(email, code, purpose) {
   }
 }
 
-async function issueCode(client, { email, purpose, pendingPasswordHash = null }) {
+async function issueCode(client, { email, purpose, pendingPasswordHash = null, username = null, hideEmail = true }) {
   const existing = await client.query(
     `SELECT sent_at
      FROM wiki_email_codes
@@ -222,15 +223,17 @@ async function issueCode(client, { email, purpose, pendingPasswordHash = null })
   const codeHash = hashVerificationCode(email, purpose, code);
   await client.query(
     `INSERT INTO wiki_email_codes (
-       email, purpose, code_hash, pending_password_hash, expires_at, sent_at, attempts
-     ) VALUES ($1, $2, $3, $4, NOW() + INTERVAL '${CODE_TTL_MINUTES} minutes', NOW(), 0)
+       email, purpose, code_hash, pending_password_hash, pending_username, pending_hide_email, expires_at, sent_at, attempts
+     ) VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '${CODE_TTL_MINUTES} minutes', NOW(), 0)
      ON CONFLICT (email, purpose) DO UPDATE
      SET code_hash = EXCLUDED.code_hash,
          pending_password_hash = EXCLUDED.pending_password_hash,
+         pending_username = EXCLUDED.pending_username,
+         pending_hide_email = EXCLUDED.pending_hide_email,
          expires_at = EXCLUDED.expires_at,
          sent_at = EXCLUDED.sent_at,
          attempts = 0`,
-    [email, purpose, codeHash, pendingPasswordHash]
+    [email, purpose, codeHash, pendingPasswordHash, username, hideEmail]
   );
 
   try {
@@ -263,10 +266,17 @@ async function startRegistration(client, body) {
     return { status: 409, error: "An account with this email already exists. Sign in instead." };
   }
 
+  const username = usernameOf(body.username);
+  if (!username) return { status: 400, error: usernameError };
+  const names = await client.query(
+    "SELECT 1 FROM cf_profiles WHERE lower(username)=lower($1) AND email<>$2", [username, email]
+  );
+  if (names.rows.length) return { status: 409, error: nameTaken };
   const pendingPasswordHash = await hashPassword(password);
   const issued = await issueCode(client, {
     email,
     purpose: "register",
+    username, hideEmail: body.hideEmail !== false,
     pendingPasswordHash,
   });
   if (!issued.ok) return issued;
@@ -283,7 +293,7 @@ async function startRegistration(client, body) {
 
 async function verifyCodeRow(client, email, purpose, code) {
   const result = await client.query(
-    `SELECT code_hash, pending_password_hash, expires_at, attempts
+    `SELECT code_hash, pending_password_hash, pending_username, pending_hide_email, expires_at, attempts
      FROM wiki_email_codes
      WHERE email = $1 AND purpose = $2`,
     [email, purpose]
@@ -341,30 +351,41 @@ async function finishRegistration(client, body) {
   const checked = await verifyCodeRow(client, email, "register", code);
   if (!checked.ok) return checked;
   const pendingPasswordHash = String(checked.row.pending_password_hash || "");
-  if (!pendingPasswordHash) return { status: 400, error: "Request a new verification code and try again." };
+  if (!pendingPasswordHash || !usernameOf(checked.row.pending_username)) return { status: 400, error: "Request a new verification code and try again." };
 
   await client.query("BEGIN");
   try {
-    await client.query(
-      `INSERT INTO wiki_accounts (
-         email, password_hash, email_verified_at, created_at, updated_at,
-         failed_login_attempts, locked_until
-       ) VALUES ($1, $2, NOW(), NOW(), NOW(), 0, NULL)
-       ON CONFLICT (email) DO UPDATE
-       SET password_hash = EXCLUDED.password_hash,
-           email_verified_at = COALESCE(wiki_accounts.email_verified_at, NOW()),
-           updated_at = NOW(),
-           failed_login_attempts = 0,
-           locked_until = NULL`,
-      [email, pendingPasswordHash]
+    const consumed = await client.query(
+      `DELETE FROM wiki_email_codes WHERE email=$1 AND purpose='register'
+         AND code_hash=$2 AND expires_at>NOW() RETURNING pending_username, pending_hide_email, pending_password_hash`,
+      [email, checked.row.code_hash]
     );
+    const row = consumed.rows[0];
+    if (!row) {
+      await client.query("ROLLBACK");
+      return { status: 400, error: "Request a new verification code." };
+    }
     await client.query(
-      `DELETE FROM wiki_email_codes WHERE email = $1 AND purpose = 'register'`,
-      [email]
+      `INSERT INTO wiki_accounts (email, password_hash, email_verified_at)
+       VALUES ($1,$2,NOW())
+       ON CONFLICT (email) DO UPDATE SET password_hash=EXCLUDED.password_hash,
+         email_verified_at=NOW(), updated_at=NOW() WHERE wiki_accounts.email_verified_at IS NULL`,
+      [email, row.pending_password_hash]
     );
+    const result = await client.query(
+      `INSERT INTO cf_profiles (email, username, hide_email) VALUES ($1,$2,$3)
+       ON CONFLICT (email) DO UPDATE SET username=EXCLUDED.username, hide_email=EXCLUDED.hide_email
+       WHERE cf_profiles.username IS NULL OR lower(cf_profiles.username)=lower(EXCLUDED.username)
+       RETURNING username`, [email, row.pending_username, row.pending_hide_email]
+    );
+    if (!result.rows.length) {
+      await client.query("ROLLBACK");
+      return { status: 409, error: "Use your existing account username." };
+    }
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
+    if (error.constraint === "cf_username") return { status: 409, error: nameTaken };
     throw error;
   }
 

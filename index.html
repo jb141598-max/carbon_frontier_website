@@ -1835,6 +1835,8 @@
       }
     </style>
     <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools" />
+  <link rel="stylesheet" href="/cf-account.css" />
+    <script defer src="/cf-account.js"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -2533,6 +2535,7 @@
         roadmapState.authAccount = account;
         roadmapState.authIdToken = account.idToken;
         saveAuthSession(account);
+        window.dispatchEvent(new Event("cf-session"));
         await refreshSiteAccess();
         syncAccountMenu();
         updateAdminUI();
@@ -2586,6 +2589,7 @@
         roadmapState.canManageSite = false;
         roadmapState.accessChecked = true;
         saveAuthSession(null);
+        window.dispatchEvent(new Event("cf-session"));
         window.google?.accounts?.id?.disableAutoSelect?.();
         syncAccountMenu();
         updateAdminUI();
@@ -2783,6 +2787,7 @@
           roadmapState.authAccount = null;
           roadmapState.authIdToken = "";
           saveAuthSession(null);
+          window.dispatchEvent(new Event("cf-session"));
           syncAccountMenu();
           updateAdminUI();
           return {
@@ -3848,6 +3853,7 @@
           roadmapState.canManageSite = false;
           roadmapState.accessChecked = true;
           saveAuthSession(null);
+          window.dispatchEvent(new Event("cf-session"));
         }
 
         const currentAccount = getCurrentAccount();

@@ -1,3 +1,4 @@
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   createViewer, insertAuditEntry, json, loadAccessState,
@@ -166,7 +167,7 @@ async function handlePost(request, account) {
     client.release();
   }
 }
-export default async function handler(request) {
+async function handler(request) {
   try {
     if (request.method === "GET") {
       const auth = await verifyGoogleRequest(request, { optional: true });
@@ -183,3 +184,5 @@ export default async function handler(request) {
     return json({ error: "The wiki category service could not complete the request." }, 500);
   }
 }
+
+export default privateIdentities(handler);

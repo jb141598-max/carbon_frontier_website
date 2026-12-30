@@ -1,3 +1,5 @@
+import { resolveIdentity } from "./_shared/profiles.mjs";
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   createViewer,
@@ -289,7 +291,7 @@ async function mutateModeration(client, account, state, body) {
   }
 
   if (action === "block_user") {
-    const email = normalizeEmail(body?.email);
+    const email = await resolveIdentity(client, body?.email);
     const reason = String(body?.reason || "").trim().slice(0, 300);
     if (!isValidEmail(email)) {
       return { status: 400, error: "Enter a valid contributor email address." };
@@ -323,7 +325,7 @@ async function mutateModeration(client, account, state, body) {
   }
 
   if (action === "unblock_user") {
-    const email = normalizeEmail(body?.email);
+    const email = await resolveIdentity(client, body?.email);
     if (!isValidEmail(email)) {
       return { status: 400, error: "Choose a blocked contributor." };
     }
@@ -345,7 +347,7 @@ async function mutateModeration(client, account, state, body) {
   return { status: 400, error: "Unknown moderation action." };
 }
 
-export default async function handler(request) {
+async function handler(request) {
   if (!['GET', 'POST'].includes(request.method)) {
     return json({ error: "Method not allowed." }, 405);
   }
@@ -400,3 +402,5 @@ export default async function handler(request) {
     client.release();
   }
 }
+
+export default privateIdentities(handler);

@@ -1,3 +1,4 @@
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   createViewer,
@@ -61,7 +62,7 @@ function normalizeRange(url) {
   return { ok: true, start, end };
 }
 
-export default async function handler(request) {
+async function handler(request) {
   if (request.method !== "GET") {
     return json({ error: "Method not allowed." }, 405);
   }
@@ -236,3 +237,5 @@ export default async function handler(request) {
     client.release();
   }
 }
+
+export default privateIdentities(handler);

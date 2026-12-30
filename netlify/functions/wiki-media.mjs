@@ -1,3 +1,4 @@
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getStore } from "@netlify/blobs";
 import { getDatabase } from "@netlify/database";
 import { mediaUsageImpact } from "./_shared/wiki-media-usage.mjs";
@@ -533,7 +534,7 @@ async function handleMerge(request, account) {
   }
 }
 
-export default async function handler(request) {
+async function handler(request) {
   try {
     if (request.method === "GET") {
       const auth = await verifyGoogleRequest(request, { optional: true });
@@ -557,3 +558,5 @@ export default async function handler(request) {
     return json({ error: "The wiki image service could not complete this request." }, 500);
   }
 }
+
+export default privateIdentities(handler);

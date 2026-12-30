@@ -1,3 +1,4 @@
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   createViewer,
@@ -280,7 +281,7 @@ async function mutateStyle(client, account, body) {
   return { status: 400, error: "Unknown wiki style action." };
 }
 
-export default async function handler(request) {
+async function handler(request) {
   const client = await db.pool.connect();
   let transaction = false;
   let committed = false;
@@ -331,3 +332,5 @@ export default async function handler(request) {
     client.release();
   }
 }
+
+export default privateIdentities(handler);

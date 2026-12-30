@@ -148,7 +148,9 @@
       }
     </style>
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools" />
-</head>
+  <link rel="stylesheet" href="/cf-account.css" />
+    <script defer src="/cf-account.js"></script>
+  </head>
   <body>
     <div class="page-shell">
       <div class="content">
@@ -232,7 +234,7 @@
               <div><h2 id="blocked-heading">Blocked contributors</h2><p>Blocking removes ordinary editing and upload access. Assigned staff cannot be blocked.</p></div>
             </div>
             <form class="block-form" id="block-form">
-              <label><span>Contributor email</span><input id="block-email" type="email" autocomplete="off" placeholder="contributor@example.com" required /></label>
+              <label><span>Email or @username</span><input id="block-email" type="text" autocomplete="off" placeholder="contributor@example.com" required /></label>
               <label><span>Reason</span><input id="block-reason" type="text" maxlength="300" placeholder="Optional internal reason" /></label>
               <button class="danger-button" id="block-button" type="submit">Block</button>
             </form>
@@ -252,7 +254,7 @@
       </div>
     </div>
     <script src="/testing-sync.js"></script>
-    <script src="/wiki-moderation.js"></script>
+    <script src="/wiki-moderation.js?v=3"></script>
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
 </body>
 </html>

@@ -302,7 +302,7 @@ export default async function handler(request) {
       source: "netlify-blobs",
       ...normalizedState,
       updatedAt: storedState?.updatedAt || null,
-      updatedBy: storedState?.updatedBy || null,
+      updatedBy: null,
     });
   }
 
@@ -338,5 +338,6 @@ export default async function handler(request) {
     ok: true,
     source: "netlify-blobs",
     ...nextState,
+    updatedBy: null,
   });
 }

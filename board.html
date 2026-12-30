@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Team board | Carbon Frontier</title>
+  <link rel="icon" href="/favicon.png">
+  <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
+  <link rel="stylesheet" href="/cf-account.css">
+  <link rel="stylesheet" href="/board.css">
+  <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
+  <script defer src="/cf-account.js"></script>
+  <script defer src="/board.js"></script>
+</head>
+<body>
+  <header class="cf-unified-topbar" role="banner">
+          <nav class="topbar-nav" aria-label="Primary navigation">
+            <a class="nav-button" href="/wiki">Wiki</a>
+            <a class="nav-button" href="/">Roadmap</a>
+            <a class="nav-button" href="/updates">Updates</a>
+          </nav>
+          <a class="cf-top-search" href="/wiki?search=1" aria-label="Search wiki pages"><span aria-hidden="true">⌕</span><span>Search wiki pages...</span></a>
+          <div class="topbar-actions">
+            <button class="cf-site-menu-toggle" id="cf-site-menu-toggle" type="button" aria-expanded="false" aria-controls="cf-site-menu">☰ Menu</button>
+            <div class="cf-site-menu" id="cf-site-menu" hidden aria-label="Site menu">
+              <a class="cf-menu-link" href="/wiki/categories">Categories</a>
+              <a class="cf-menu-link" id="cf-menu-wiki-panel" href="/wiki/panel" hidden>Wiki Panel</a>
+              <a class="cf-menu-link" id="cf-menu-images" href="/wiki/images" hidden>Images</a>
+              <a class="cf-menu-link" id="cf-menu-templates" href="/wiki/templates" hidden>Templates</a>
+              <a class="cf-menu-link" id="cf-menu-new-page" href="/wiki?new=1" hidden>+ Create New Page</a>
+              <a class="cf-menu-link" id="cf-menu-login" href="/login">Log In</a>
+              <div class="cf-menu-account">
+                <span class="cf-menu-user" id="cf-menu-user" hidden></span>
+                <button class="cf-menu-link cf-menu-signout" id="cf-menu-signout" type="button" hidden>Sign Out</button>
+              </div>
+            </div>
+          </div></header>
+  <p id="notice" role="status">Checking access…</p>
+  <main hidden>
+    <div class="bar heading">
+      <div>
+        <div class="eyebrow"><img src="/favicon.png" alt="" width="26" height="26"> Carbon Frontier <span>Private</span></div>
+        <h1>Team board</h1>
+      </div>
+      <div class="bar">
+        <button id="team" type="button">Team</button>
+        <button id="create" class="primary" type="button">＋ New card</button>
+      </div>
+    </div>
+    <div class="bar filters">
+      <input type="search" id="search" placeholder="Search cards or #ID" aria-label="Search cards">
+      <select id="filter" aria-label="Category"><option value="">All categories</option></select>
+      <button id="mine" aria-pressed="false">Assigned to me</button>
+      <span id="summary"></span>
+    </div>
+    <div id="lanes"></div>
+  </main>
+  <dialog id="editor" aria-labelledby="card-title">
+    <form id="card-form">
+      <div class="bar"><h2 id="card-title">New card</h2><button class="close" type="button" aria-label="Close">×</button></div>
+      <label>Title<input name="title" required maxlength="120" placeholder="What needs doing?" autofocus></label>
+      <label>Description<textarea name="description" rows="5" maxlength="5000" placeholder="Add context, steps to reproduce, or what success looks like."></textarea></label>
+      <div class="grid">
+        <label>Category<select name="category"></select></label>
+        <label>Priority<select name="priority"><option>Low</option><option selected>Normal</option><option>High</option><option>Urgent</option></select></label>
+        <label>Status<select name="status"></select></label>
+        <label>Assign to<select name="assignee"></select></label>
+      </div>
+      <small id="byline"></small>
+      <p class="feedback" role="alert"></p>
+      <div class="bar"><button id="remove" type="button">Delete</button><button class="primary" id="save">Save card</button></div>
+    </form>
+  </dialog>
+  <dialog id="people" aria-labelledby="team-title">
+    <div class="bar"><h2 id="team-title">Team members</h2><button class="close" type="button" aria-label="Close">×</button></div>
+    <p>Everyone here can create, edit, move and delete cards.</p>
+    <form id="grant">
+      <label>Username<input name="username" placeholder="@username" required maxlength="25"></label>
+      <label>Role<select name="role"><option value="tester">Tester</option><option value="developer">Developer</option><option value="contributor">Contributor</option></select></label>
+      <button class="primary">Add or update</button>
+    </form>
+    <p class="feedback" role="alert"></p>
+    <div id="members"></div>
+    <small id="access-note">Board roles do not grant wiki privileges. Wiki staff automatically have access.</small>
+  </dialog>
+</body>
+</html>

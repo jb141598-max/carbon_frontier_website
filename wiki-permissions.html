@@ -789,7 +789,9 @@
       }
     </style>
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools" />
-</head>
+  <link rel="stylesheet" href="/cf-account.css" />
+    <script defer src="/cf-account.js"></script>
+  </head>
   <body>
     <div class="page-shell">
       <div class="content">
@@ -1010,10 +1012,10 @@
 
               <form class="member-form" id="member-form">
                 <label>
-                  <span class="field-label">Email address</span>
+                  <span class="field-label">Email or @username</span>
                   <input
                     id="member-email-input"
-                    type="email"
+                    type="text"
                     autocomplete="email"
                     placeholder="editor@example.com"
                     required
@@ -1195,6 +1197,7 @@
       }
 
       function emailSpoilerMarkup(email) {
+        if (email?.startsWith("@")) return escapeHtml(email);
         return `
           <button
             class="email-spoiler"
@@ -1399,6 +1402,7 @@
         wikiState.account = account;
         wikiState.idToken = account.idToken;
         saveAuthSession(account);
+        window.dispatchEvent(new Event("cf-session"));
         closeAccountMenu();
         loadWikiAccess();
       }
@@ -1460,6 +1464,7 @@
         wikiState.access = null;
         wikiState.accessPanelOpen = false;
         saveAuthSession(null);
+        window.dispatchEvent(new Event("cf-session"));
         window.google?.accounts?.id?.disableAutoSelect?.();
         closeAccountMenu();
         loadWikiAccess();
@@ -1784,6 +1789,7 @@
             wikiState.account = null;
             wikiState.idToken = "";
             saveAuthSession(null);
+            window.dispatchEvent(new Event("cf-session"));
             try {
               wikiState.access = await requestWikiAccess();
               renderWikiAccess();

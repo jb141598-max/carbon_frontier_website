@@ -1,3 +1,4 @@
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   createViewer,
@@ -944,7 +945,7 @@ async function handlePageMutation(request, account, body, slug) {
   }
 }
 
-export default async function handler(request) {
+async function handler(request) {
   try {
     if (request.method === "GET") {
       const auth = await verifyGoogleRequest(request, { optional: true });
@@ -986,3 +987,5 @@ export default async function handler(request) {
     return json({ error: "The wiki database could not complete this request." }, 500);
   }
 }
+
+export default privateIdentities(handler);

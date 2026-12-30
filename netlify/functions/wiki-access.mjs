@@ -1,3 +1,5 @@
+import { resolveIdentity } from "./_shared/profiles.mjs";
+import { privateIdentities } from "./_shared/private-identities.mjs";
 import { getDatabase } from "@netlify/database";
 import {
   ASSIGNABLE_ROLES,
@@ -78,7 +80,7 @@ async function mutateAccess(account, body) {
     }
 
     if (body?.action === "upsert_member") {
-      const targetEmail = normalizeEmail(body?.email);
+      const targetEmail = await resolveIdentity(client, body?.email);
       const nextRole = String(body?.role || "").trim().toLowerCase();
       const previousRole = findRole(state, targetEmail);
 
@@ -125,7 +127,7 @@ async function mutateAccess(account, body) {
     }
 
     if (body?.action === "remove_member") {
-      const targetEmail = normalizeEmail(body?.email);
+      const targetEmail = await resolveIdentity(client, body?.email);
       const previousRole = findRole(state, targetEmail);
 
       if (!isValidEmail(targetEmail) || !previousRole) {
@@ -161,7 +163,7 @@ async function mutateAccess(account, body) {
   }
 }
 
-export default async function handler(request) {
+async function handler(request) {
   try {
     if (request.method === "GET") {
       const auth = await verifyGoogleRequest(request, { optional: true });
@@ -208,3 +210,5 @@ export default async function handler(request) {
     return json({ error: "The wiki database could not complete this request." }, 500);
   }
 }
+
+export default privateIdentities(handler);

@@ -164,6 +164,8 @@
     try {
       const payload = await callAuth({
         action: "register",
+        username: $("register-username").value,
+        hideEmail: $("register-hide-email").checked,
         email: $("register-email").value,
         password,
       });
