@@ -38,3 +38,67 @@ test("Roblox publishing requires an explicit matching public revision",async()=>
   await assert.rejects(run({...ok,path:"assets/98680981636145"}));
   assert.equal(sent,3);
 });
+
+import {gzipSync} from "node:zlib";
+import {latestPublished,importPlace,partSize} from "../netlify/functions/_shared/release-sources.mjs";
+
+test("staging versions use the highest published revision across pages and fixed sources",async()=>{
+  const calls=[];
+  const request=async(url,opts)=>{
+    assert.equal(opts.headers["x-api-key"],"read");
+    assert.equal(opts.redirect,"error");
+    const {pathname,searchParams}=new URL(url);
+    assert.equal(searchParams.get("filter"),"published == true");
+    const path=pathname.slice("/assets/v1/".length);
+    calls.push(path);
+    const page=searchParams.get("pageToken");
+    return Response.json({assetVersions:[
+      {path:path+"/100",published:false},{path:path+(page?"/27":"/4"),published:true}
+    ],nextPageToken:page?"":"token + /"});
+  };
+  assert.deepEqual(await latestPublished(["menu","world"],"read",request),{menu:27,world:27});
+  assert.deepEqual(new Set(calls),new Set(["assets/116720661110641/versions","assets/98680981636145/versions"]));
+  for(const list of [[],["world","world"],["73409814018903"],["constructor"]])
+    await assert.rejects(latestPublished(list,"read",request),/Select/);
+  await assert.rejects(latestPublished(["menu"],"read",async()=>Response.json({assetVersions:[]})),/Publish TestMenu/);
+  await assert.rejects(latestPublished(["menu"],"read",async()=>Response.json({assetVersions:[
+    {path:"assets/98680981636145/versions/9",published:true}]})),/verify/);
+});
+
+test("a versioned import isolates credentials, validates the file and stores immutable chunks",async()=>{
+  const file=Buffer.concat([Buffer.from("3c726f626c6f782189ff0d0a1a0a","hex"),Buffer.alloc(partSize)]);
+  const parts=new Map();
+  const store={set:async(k,v,opts)=>{assert(opts.onlyIfNew);parts.set(k,Buffer.from(v))}};
+  let location="https://c0.rbxcdn.com/file", content=gzipSync(file);
+  const request=async(url,opts)=>{
+    assert.equal(opts.redirect,"error");
+    if(url===location){
+      assert.equal(opts.headers,undefined);
+      return new Response(content);
+    }
+    assert.equal(url,"https://apis.roblox.com/asset-delivery-api/v1/assetId/116720661110641/version/27");
+    assert.equal(opts.headers["x-api-key"],"read");
+    return Response.json({location});
+  };
+  const pull=()=>importPlace(store,"menu",27,"read",request);
+  const result=await pull();
+  assert(validFile(result));
+  assert.equal(result.name,"TestMenu-v27.rbxl");
+  assert.equal(result.sha,hash(file));
+  assert.deepEqual(Buffer.concat(result.parts.map(id=>parts.get("menu/"+id))),file);
+  content="error".repeat(100);
+  await assert.rejects(pull(),/valid Roblox/);
+  location="https://c0.rbxcdn.com.example.org/file";
+  await assert.rejects(pull(),/address/);
+  assert.equal(parts.size,2);
+});
+
+test("imports and import failures never send countdowns or holds to Roblox",()=>{
+  for(const phase of ["importing","import_failed"]){
+    const reply=publicState({revision:3,state:{gate:"open",plan:{at:500,id:"private",phase,restart:true}}},600);
+    assert.equal(reply.at,0);
+    assert.equal(reply.phase,"idle");
+    assert.equal(reply.restart,false);
+    assert.equal(reply.gate,"open");
+  }
+});

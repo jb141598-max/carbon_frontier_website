@@ -5,8 +5,8 @@
 <title>Releases | Carbon Frontier</title>
 <link rel="icon" href="/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=1">
-<script defer src="/releases.js?v=1"></script></head>
+<link rel="stylesheet" href="/board.css?v=13"><link rel="stylesheet" href="/releases.css?v=2">
+<script defer src="/releases.js?v=2"></script></head>
 <body>
 <header class="bar"><div class="eyebrow"><img src="/favicon.png" alt="" width="30" height="30"> Carbon Frontier <span>Owner only</span></div><a href="/board">← Team board</a></header>
 <p id="feedback" role="status">Checking access…</p>
@@ -20,11 +20,20 @@
 <div id="draft">
 <div class="pair"><label>Update name<input id="name" maxlength="80" required placeholder="Paid Alpha"></label>
 <label>Version<input id="version" maxlength="32" required placeholder="v1.0.0"></label></div>
-<h3>Approved place files</h3>
-<p>Export the tested places from Studio. Choose one or both files, up to 100 MiB each. Only the listed public destinations can change.</p>
+<h3>Release source</h3>
+<label><select id="source" aria-label="Release source"><option value="published">Latest published versions from Roblox</option><option value="local">Upload local place files</option></select></label>
+<div id="published">
+<p>Scheduling locks in the latest published version of each selected place. Drafts and later updates stay out of this release.</p>
+<label class="tick route"><input type="checkbox" id="use-world" checked>TestBuildWorld <span>→</span> BuildWorld</label>
+<label class="tick route"><input type="checkbox" id="use-menu" checked>TestMenu <span>→</span> Main Menu</label>
+<details><summary>Roblox permissions</summary><small>Grant <code>asset:read</code> and <code>legacy-asset:manage</code> to a server key with access to both test places. Set <code>CF_ROBLOX_READ_KEY</code> in Netlify Functions or grant both permissions to the publishing key.</small></details>
+</div>
+<div id="uploads" hidden>
+<p>Choose one or both files exported from Studio.</p>
 <label class="file">TestBuildWorld <span>→</span> BuildWorld<input type="file" id="world" accept=".rbxl,.rbxlx"></label>
 <label class="file">TestMenu <span>→</span> Main Menu<input type="file" id="menu" accept=".rbxl,.rbxlx"></label>
-<small>Roblox’s API may skip updates to unions, editable meshes, images and some appearance objects. Publish those changes in Studio.</small>
+</div>
+<small>Limit of 100 MiB per place. Roblox’s API may skip updates to unions, editable meshes, images and some appearance objects. Publish those changes in Studio.</small>
 </div>
 <div id="scheduled" hidden><h3 id="title"></h3><div id="targets"></div>
 <p id="deadline"></p><strong id="countdown"></strong><p id="outcome"></p></div>
@@ -35,7 +44,7 @@
 </fieldset>
 <div id="options"><label class="tick"><input type="checkbox" id="restart" checked>Return players to the menu after confirming their factory saves</label>
 <p id="effect"></p>
-<label class="tick"><input type="checkbox" id="approve" required>I approve these files and their public destinations.</label></div>
+<label class="tick"><input type="checkbox" id="approve" required><span id="approval">I approve releasing the selected test builds to their public destinations.</span></label></div>
 <div class="bar actions"><button class="primary" id="submit">Schedule release</button><button type="button" id="now" hidden>Release now</button><button type="button" id="cancel" hidden>Cancel schedule</button><button type="button" id="resolve" hidden>Finish manual recovery</button></div>
 </form></section>
 <section><h2>Release history</h2><div id="history"></div></section>

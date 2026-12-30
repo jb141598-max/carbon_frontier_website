@@ -1,9 +1,19 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { json, getEnvironmentValue } from "./wiki-security.mjs";
 
+import {ImportError,latestPublished,partSize,maxSize} from "./release-sources.mjs";
+
 export const places = {world:"73409814018903",menu:"81191898958807"};
-export const partSize = 3*1024*1024;
+export {partSize};
 export const publishingKey = () => getEnvironmentValue("CF_ROBLOX_PUBLISH_KEY").trim();
+export const readingKey = () => getEnvironmentValue("CF_ROBLOX_READ_KEY").trim() || publishingKey();
+export const sign=revision=>createHmac("sha256",publishingKey()).update("release-worker:"+revision).digest("hex");
+export async function dispatch(revision) {
+  const r=await fetch("https://carbonfrontier.net/.netlify/functions/release-worker-background",{
+    method:"POST",redirect:"error",headers:{"content-type":"application/json"},signal:AbortSignal.timeout(3500),
+    body:JSON.stringify({revision,signature:sign(revision)})});
+  if(!r.ok) throw Error("Could not dispatch release worker");
+}
 const digest = s => typeof s==="string" && /^[0-9a-f]{64}$/.test(s);
 const version = v => Number.isSafeInteger(v) && v>0 && v<=2147483647;
 const validTime = (v,now) => Number.isSafeInteger(v) && v>now && v<=now+366*86400;
@@ -11,7 +21,7 @@ const conflict = () => json({error:"Release changed. Refresh before trying again
 const invalid = error => json({error},400);
 const seconds = () => Math.floor(Date.now()/1000);
 export function validFile(f) {
-  return f && Number.isInteger(f.size) && f.size>32 && f.size<=100*1024*1024 &&
+  return f && Number.isInteger(f.size) && f.size>32 && f.size<=maxSize &&
     typeof f.name==="string" && /^[^/\\\x00-\x1f]{1,144}\.rbxlx?$/i.test(f.name) &&
     digest(f.sha) && Array.isArray(f.parts) && f.parts.length===Math.ceil(f.size/partSize) && f.parts.every(digest);
 }
@@ -30,7 +40,9 @@ export async function save(db, revision, state, action, actor=null) {
     [revision,JSON.stringify(state),action,actor])).rows[0]?.revision;
 }
 export function publicState({revision,state},now=seconds()) {
-  const p=state.plan, at=p?.at || 0;
+  // A pending or failed import must never trigger a player countdown or hold.
+  const p=["scheduled","publishing","failed"].includes(state.plan?.phase) ? state.plan : null;
+  const at=p?.at || 0;
   return {ok:true,revision,at, gate:state.gate, minimum:state.minimum,
     phase:p?.phase || "idle", restart:p?.restart===true, now,
     message:p?.notice || "update", release:p?.id || "", drainBefore:state.drainBefore || 0};
@@ -73,8 +85,10 @@ export async function ownerRelease(db,viewer,profile,b) {
     if(!validTime(b.at,now)) return invalid("Choose a future time within one year.");
     const previous=op==="rollback" ? state.previous : null;
     if(op==="rollback" && !previous) return invalid("No previous release files available.");
-    const files=previous?.files || b.files;
-    if(!files || !Object.keys(files).length || !Object.keys(files).every(k=>Object.hasOwn(places,k) && validFile(files[k])))
+    const pull=op==="schedule" && b.sources!==undefined;
+    if(pull && b.files!==undefined) return invalid("Choose either published versions or local uploads.");
+    const files=pull ? {} : previous?.files || b.files;
+    if(!pull && (!files || !Object.keys(files).length || !Object.keys(files).every(k=>Object.hasOwn(places,k) && validFile(files[k]))))
       return invalid("Choose at least one valid place file.");
     const name=previous?.name || b.name, label=previous?.version || b.version;
     if(typeof name!=="string" || !name.trim() || name.length>80 || typeof label!=="string" ||
@@ -83,13 +97,24 @@ export async function ownerRelease(db,viewer,profile,b) {
       return invalid("Review the files and approve the release.");
     state.plan={id:randomUUID(),name:name.trim(),version:label.trim(),files,at:b.at,phase:"scheduled",
       restart:b.restart,notice:b.notice,results:{},rollback:!!previous};
+    if(pull) {
+      try {
+        state.plan.sources=await latestPublished(b.sources,readingKey());
+      } catch(error) {
+        return invalid(error instanceof ImportError ? error.message : "Could not verify published versions with Roblox. Try again.");
+      }
+      if(b.at<=seconds()) return invalid("Choose a later release time.");
+      state.plan.phase="importing";
+      action="queued import";
+    }
   } else if(op==="postpone" || op==="now" || op==="cancel") {
-    if(!p || p.phase!=="scheduled") return conflict();
+    if(!p || (p.phase!=="scheduled" && !(op==="cancel" && ["importing","import_failed"].includes(p.phase)))) return conflict();
     if(op==="postpone" && (!validTime(b.at,now) || b.at<=p.at)) return invalid("Choose a later time.");
     if(op==="cancel") state.plan=null;
     else p.at=op==="now" ? now : b.at;
   } else if(["open","pause","maintenance"].includes(op)) {
-    if(p && p.phase!=="scheduled") return invalid("Resolve the pending publication first.");
+    if(p && ["publishing","failed"].includes(p.phase)) return invalid("Resolve the pending publication first.");
+    if(p?.phase==="importing") delete p.importStarted;
     state.gate=op;
   } else if(op==="resolve" && (running || p?.phase==="failed")) {
     if(!b.reviewed) return invalid("Verify both public places before reopening.");
@@ -101,5 +126,7 @@ export async function ownerRelease(db,viewer,profile,b) {
     state.gate="pause";
   } else return invalid("Unknown release operation.");
   const next=await save(db,revision,state,action,profile.id);
+  // The minute clock retries missed dispatches. A canceled revision cannot arm a release.
+  if(next && state.plan?.phase==="importing") await dispatch(next).catch(()=>{});
   return next ? json({ok:true,revision:next}) : conflict();
 }

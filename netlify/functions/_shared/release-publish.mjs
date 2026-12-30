@@ -1,10 +1,9 @@
-import { createHash,createHmac } from "node:crypto";
+import { ImportError,hash,placeExtension,importPlace } from "./release-sources.mjs";
 import { getStore } from "@netlify/blobs";
-import { current,save,partSize,places,publishingKey,validFile } from "./releases.mjs";
+import { current,save,partSize,places,readingKey,validFile } from "./releases.mjs";
 
 export const filesStore=()=>getStore({name:"cf-release-private",consistency:"strong"});
-export const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
-export const sign=revision=>createHmac("sha256",publishingKey()).update("release-worker:"+revision).digest("hex");
+export {hash};
 
 async function readFile(store,target,f) {
   if(!validFile(f)) throw Error("invalid");
@@ -14,10 +13,8 @@ async function readFile(store,target,f) {
     if(!raw || raw.byteLength!==Math.min(partSize,f.size-i*partSize) || hash(new Uint8Array(raw))!==f.parts[i]) throw Error("chunk");
     bytes.set(new Uint8Array(raw),i*partSize);
   }
-  const header=bytes.subarray(0,1024).toString("utf8");
-  const valid=/\.rbxlx$/i.test(f.name) ? /^(?:<\?xml[^>]*>\s*)?<roblox\s/.test(header.trimStart()) :
-    bytes.subarray(0,14).equals(Buffer.from("3c726f626c6f782189ff0d0a1a0a","hex"));
-  if(!valid || hash(bytes)!==f.sha) throw Error("signature");
+  const ext=placeExtension(bytes);
+  if(!ext || !f.name.toLowerCase().endsWith(ext) || hash(bytes)!==f.sha) throw Error("signature");
   return new Blob([bytes],{type:/\.rbxlx$/i.test(f.name)?"application/xml":"application/octet-stream"});
 }
 
@@ -48,10 +45,43 @@ export async function publishFile(target,file,key,request=fetch,wait=ms=>new Pro
   throw Error("Confirmation timed out");
 }
 
+async function prepareRelease(db,revision,state,store,now) {
+  const p=state.plan;
+  const missed="The release time passed during import. Choose a later time.";
+  if(p.importStarted || now>=p.at) {
+    if(now<p.at && now-p.importStarted<960) return;
+    p.phase="import_failed";
+    p.error=now>=p.at ? missed : "Import timed out. Cancel and try again.";
+    return save(db,revision,state,"import failed");
+  }
+  p.importStarted=now;
+  const claim=await save(db,revision,state,"importing");
+  if(!claim) return;
+  try {
+    const files={};
+    if(!Object.keys(p.sources).length) throw Error("missing sources");
+    for(const [target,version] of Object.entries(p.sources)) {
+      const file=await importPlace(store,target,version,readingKey());
+      if(!validFile(file)) throw Error("invalid manifest");
+      files[target]=file;
+    }
+    if(p.at<=Date.now()/1000) throw new ImportError(missed);
+    p.files=files;
+    p.phase="scheduled";
+  } catch(error) {
+    p.phase="import_failed";
+    p.error=error instanceof ImportError ? error.message : "Unable to download or store the selected places.";
+  }
+  // A cancellation while downloading invalidates this claim. Never publish from an import job.
+  await save(db,claim,state,p.phase==="scheduled"?"scheduled":"import failed");
+}
+
 export async function processRelease(db,revision,store,key,send=publishFile) {
   const row=await current(db);
   const {state}=row,p=state.plan,now=Math.floor(Date.now()/1000);
-  if(!key || row.revision!==revision || p?.phase!=="scheduled" || now<p.at) return;
+  if(!key || row.revision!==revision) return;
+  if(p?.phase==="importing") return prepareRelease(db,revision,state,store,now);
+  if(p?.phase!=="scheduled" || now<p.at) return;
   p.phase="publishing";
   p.started=now;
   let rev=await save(db,revision,state,"publishing");
@@ -59,6 +89,7 @@ export async function processRelease(db,revision,store,key,send=publishFile) {
   let stage="File verification";
   try {
     const targets=Object.keys(places).filter(k=>p.files[k]);
+    if(!targets.length || (p.sources && Object.keys(p.sources).some(k=>!targets.includes(k)))) throw Error("missing file");
     const blobs={};
     for(const target of targets) blobs[target]=await readFile(store,target,p.files[target]);
     for(const target of targets) {

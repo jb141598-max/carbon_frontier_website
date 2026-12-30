@@ -2,6 +2,8 @@
   "use strict";
   const $=id=>document.getElementById(id), main=document.querySelector("main");
   const destination={menu:"Main Menu",world:"BuildWorld"};
+  const staging={world:"TestBuildWorld",menu:"TestMenu"};
+  const sourceInfo=sources=>Object.entries(sources||{}).map(([k,v])=>staging[k]+" v"+v).join(", ");
   const feedback=text=>$("feedback").textContent=text;
   const date=t=>new Date(t*1000).toLocaleString();
   const localTime=t=>{
@@ -34,6 +36,11 @@
     $("countdown").textContent=t>0 ? Math.floor(t/3600)+"h "+Math.floor(t%3600/60)+"m "+t%60+"s" : "Waiting for publisher…";
   }
   function preview() {
+    const manual=$("source").value==="local";
+    $("published").hidden=manual;
+    $("uploads").hidden=!manual;
+    $("approval").textContent=manual ? "I approve these files and their public destinations." :
+      "I approve releasing the selected test builds to their public destinations.";
     const t=Date.parse($("when").value);
     $("zone").textContent=Intl.DateTimeFormat().resolvedOptions().timeZone+(Number.isFinite(t)?" · "+new Date(t).toUTCString():"");
     $("effect").textContent=$("restart").checked ?
@@ -43,8 +50,9 @@
   function render(changed) {
     const {state:s,history,servers,configured,now}=data, p=s.plan, planned=p?.phase==="scheduled";
     main.hidden=false;
-    $("phase").textContent=p?.phase||"No release queued";
-    $("gate").textContent=p && p.at<=now ? "Release hold" : ({open:"Open",pause:"Joins paused",maintenance:"Maintenance"})[s.gate];
+    const importing=p?.phase==="importing", importFailed=p?.phase==="import_failed";
+    $("phase").textContent=importing?"Importing from Roblox":importFailed?"Import failed":p?.phase||"No release queued";
+    $("gate").textContent=p && !importing && !importFailed && p.at<=now ? "Release hold" : ({open:"Open",pause:"Joins paused",maintenance:"Maintenance"})[s.gate];
     $("gate").className=$("gate").textContent==="Open"?"open":"";
     $("current").textContent=s.live?"Last published · "+s.live.name+" · "+s.live.version:"No publication recorded yet.";
     $("key").hidden=configured;
@@ -56,18 +64,23 @@
     $("submit").textContent=p?"Postpone":"Schedule release";
     $("submit").hidden=!!p && !planned;
     $("submit").disabled=!p && !configured;
-    $("cancel").hidden=$("now").hidden=!planned;
+    $("now").hidden=!planned;
+    $("cancel").hidden=!planned && !importing && !importFailed;
+    $("cancel").textContent=importing?"Cancel import":importFailed?"Clear failed import":"Cancel schedule";
     $("resolve").hidden=!(p?.phase==="failed" || (p?.phase==="publishing" && now-p.started>=960));
     if(changed && p) $("when").value=localTime(p.at+1800);
     if(p){
       $("title").textContent=p.name+" · "+p.version;
       $("targets").replaceChildren();
+      if(importing || importFailed) for(const [k,v] of Object.entries(p.sources))
+        entry("targets",staging[k]+" v"+v+" → "+destination[k],importing?"Downloading and verifying…":"Not scheduled");
       for(const [k,f] of Object.entries(p.files)) entry("targets",f.name+" → "+destination[k],
         (p.results[k]?"Confirmed version "+p.results[k]+" · ":"")+"SHA-256 "+f.sha);
       $("deadline").textContent=date(p.at)+" · "+p.notice+" · "+(p.restart?"Return after save":"Keep sessions");
-      $("outcome").textContent=p.error||(!planned?"Keep joins paused until both public places are verified.":"");
+      $("outcome").textContent=importFailed ? p.error+" No public places changed. Clear this import to try again." :
+        importing ? "You can close this page. The countdown will start once all selected places are ready." : p.error||(!planned?"Keep joins paused until both public places are verified.":"");
     }
-    document.querySelectorAll("[data-op]").forEach(b=>b.disabled=b.dataset.op===s.gate || (!!p && !planned));
+    document.querySelectorAll("[data-op]").forEach(b=>b.disabled=b.dataset.op===s.gate || ["publishing","failed"].includes(p?.phase));
     $("rollback-info").textContent=s.previous?"Restore "+s.previous.version+" · "+Object.keys(s.previous.files).map(k=>destination[k]).join(", "):"Available once a replaced file has a previous approved version.";
     $("rollback").hidden=!s.previous||!!p||!configured;
     $("servers").replaceChildren();
@@ -76,7 +89,7 @@
     if(!servers.length) entry("servers","No reports","Older builds without the release listener aren’t visible here.");
     $("history").replaceChildren();
     for(const r of history) entry("history",r.action+(r.info?.name?" · "+r.info.name+" "+r.info.version:""),
-      new Date(r.occurred_at).toLocaleString()+" · #"+r.revision+(r.info?.error?" · "+r.info.error:""));
+      new Date(r.occurred_at).toLocaleString()+" · #"+r.revision+(r.info?.sources?" · "+sourceInfo(r.info.sources):"")+(r.info?.error?" · "+r.info.error:""));
     if(!history.length) entry("history","No changes yet","Scheduling and publishing activity will appear here.");
     tick(); preview();
   }
@@ -107,9 +120,9 @@
     busy=true; main.inert=true;
     try{
       for(const [k,file] of files) fields.files[k]=await upload(file,k);
-      feedback("Saving release settings…");
+      feedback(fields.sources?"Checking published versions on Roblox…":"Saving release settings…");
       await post({op,revision:data.revision,...fields});
-      feedback("Release settings updated.");
+      feedback(fields.sources?"":"Release settings updated.");
       $("plan").reset(); $("when").value=localTime(Date.now()/1000+3600);
     } catch(e){feedback(e.message)}
     finally {busy=false;main.inert=false;await refresh(true)}
@@ -120,6 +133,14 @@
     e.preventDefault();
     const at=Date.parse($("when").value)/1000;
     if(data.state.plan) return change("postpone","Move this release to "+date(at)+"?",{at});
+    if($("source").value==="published"){
+      const sources=Object.keys(staging).filter(k=>$("use-"+k).checked);
+      if(!sources.length) return feedback("Select at least one test place.");
+      return change("schedule","Lock in the latest published versions now and publish at "+date(at)+"?\n"+
+        sources.map(k=>staging[k]+" → "+destination[k]).join("\n"),
+        {at,sources,version:$("version").value,name:$("name").value,approved:$("approve").checked,
+          restart:$("restart").checked,notice:$("message").value});
+    }
     const files=Object.keys(destination).map(k=>[k,$(k).files[0]]).filter(([,f])=>f);
     if(!files.length) return feedback("Select at least one place file.");
     change("schedule","Approve automatic publication at "+date(at)+"?\n"+files.map(([k,f])=>f.name+" → "+destination[k]).join("\n"),
@@ -128,7 +149,7 @@
   };
   $("refresh").onclick=()=>refresh();
   $("now").onclick=()=>change("now","Start the release hold now and publish on the next clock tick?");
-  $("cancel").onclick=()=>change("cancel","Cancel this scheduled release?");
+  $("cancel").onclick=()=>change("cancel",$("cancel").textContent+"?");
   $("resolve").onclick=()=>change("resolve","Have you verified both public versions in Roblox? This clears the failed job and leaves joins paused.",{reviewed:true});
   $("rollback").onclick=()=>{const at=Date.parse($("when").value)/1000;
     change("rollback","Republish the previous approved files at "+date(at)+"? Confirm that they can read current saves.",
