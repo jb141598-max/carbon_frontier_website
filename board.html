@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=7">
+  <link rel="stylesheet" href="/board.css?v=8">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=7"></script>
+  <script defer src="/board.js?v=8"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -128,6 +128,12 @@
       <div class="bar"><strong>On this device</strong><button id="push-toggle" type="button" disabled>Checking…</button></div>
       <button id="push-test" type="button" hidden>Send test notification</button>
       <small id="push-status" role="status"></small>
+      <div class="chime-controls">
+        <label for="chime-volume">Board chime <output id="chime-level" for="chime-volume"></output></label>
+        <input id="chime-volume" type="range" min="0" max="100" value="65">
+        <button id="chime-preview" type="button">Preview</button>
+        <small id="chime-hint" role="status">Plays when the board is open. Set to zero to mute.</small>
+      </div>
       <details>
         <summary>Notification preferences</summary>
         <form id="preferences">
@@ -174,6 +180,7 @@
       <select id="label-kind">
         <option value="team">Team categories</option>
         <option value="tag">Member tags</option>
+        <option value="role">Board roles</option>
         <option value="category">Card categories</option>
         <option value="priority">Card priorities</option>
       </select>
@@ -204,10 +211,12 @@
   </dialog>
   <dialog id="people" aria-labelledby="team-title">
     <div class="bar"><h2 id="team-title">Team members</h2><button class="close" type="button" aria-label="Close">×</button></div>
-    <p>Everyone here can create, edit, move and delete cards.</p>
+    <div class="bar team-tools"><p>Everyone here can create, edit, move and delete cards.</p>
+      <button id="manage-roles" type="button" hidden>Manage roles</button>
+    </div>
     <form id="grant">
       <label>Username<input name="username" placeholder="@username" required maxlength="25"></label>
-      <label>Role<select name="role"><option value="tester">Tester</option><option value="developer">Developer</option><option value="contributor">Contributor</option></select></label>
+      <label>Role<select name="role" required></select></label>
       <button class="primary">Add or update</button>
     </form>
     <p class="feedback" role="alert"></p>

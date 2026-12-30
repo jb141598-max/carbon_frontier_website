@@ -65,6 +65,10 @@
       board = next;
       $("notice").textContent = "";
       main.hidden = false;
+      if (!previous) {
+        readVolume();
+        lastNotice = next.latest || 0;
+      } else chimeForNotice(next.latest);
       setUnread(next.unread);
       if (changed) {
         if (optionsChanged) updateFilter(previous);
@@ -127,6 +131,104 @@
   const pushButton = $("push-toggle");
   const pushStatus = $("push-status");
   const pushTest = $("push-test");
+  const volume = $("chime-volume");
+  const hint = $("chime-hint");
+  const hintDefault = hint.textContent;
+  let audio, lastNotice = 0, pendingTest, testTimer;
+  const soundKey = () => "cf-chime-volume-" + board.me;
+
+  function updateVolume() {
+    $("chime-level").textContent = Number(volume.value) ? volume.value + "%" : "Muted";
+    $("chime-preview").disabled = !Number(volume.value);
+    hint.textContent = hintDefault;
+  }
+  function readVolume() {
+    try { volume.value = localStorage.getItem(soundKey()) ?? "65"; } catch {}
+    updateVolume();
+  }
+  volume.oninput = () => {
+    updateVolume();
+    try { localStorage.setItem(soundKey(), volume.value); } catch {}
+  };
+  window.addEventListener("storage", event => {
+    if (board && event.key === soundKey()) readVolume();
+  });
+
+  // Audio needs a gesture in this tab before a background push can use it.
+  function unlockAudio() {
+    if (!board || !Number(volume.value) || audio?.state === "running") return;
+    try {
+      audio ||= new AudioContext();
+      audio.resume().catch(() => { hint.textContent = "Allow sound for this site, then try Preview."; });
+    } catch { hint.textContent = "Audio is unavailable in this browser."; }
+  }
+  for (const event of ["pointerdown", "keydown", "click"]) {
+    document.addEventListener(event, unlockAudio, { capture: true, passive: true });
+  }
+  volume.onchange = unlockAudio;
+
+  function strike() {
+    if (!Number(volume.value)) return;
+    if (!audio || audio.state !== "running") {
+      hint.textContent = "Click Preview to enable sound in this tab.";
+      return;
+    }
+    // A single bell strike with a short attack and independently fading overtones.
+    const start = audio.currentTime + 0.015;
+    for (const [hz, peak, duration] of [[830,0.34,0.64],[1665,0.13,0.38],[2510,0.055,0.19]]) {
+      const tone = audio.createOscillator();
+      const envelope = audio.createGain();
+      tone.frequency.value = hz;
+      envelope.gain.setValueAtTime(0, start);
+      envelope.gain.linearRampToValueAtTime(peak * Number(volume.value) / 100, start + 0.009);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      tone.connect(envelope);
+      envelope.connect(audio.destination);
+      tone.start(start);
+      tone.stop(start + duration + 0.01);
+    }
+    hint.textContent = hintDefault;
+  }
+  $("chime-preview").onclick = async () => {
+    try {
+      unlockAudio();
+      if (audio?.state === "suspended") await audio.resume();
+      strike();
+    } catch { hint.textContent = "Allow sound for this site, then try Preview."; }
+  };
+
+  function chimeForNotice(id) {
+    if (!board || !Number.isSafeInteger(id) || id <= lastNotice) return;
+    lastNotice = id;
+    if (!Number(volume.value) || audio?.state !== "running") return;
+    // Coalesce push and polling, including when the same board is open in multiple tabs.
+    const key = "cf-chimed-" + board.me;
+    const playOnce = () => {
+      if (!board || key !== "cf-chimed-" + board.me) return;
+      try {
+        if (Number(localStorage.getItem(key)) >= id) return;
+        localStorage.setItem(key, String(id));
+      } catch {}
+      strike();
+    };
+    if (navigator.locks) navigator.locks.request(key, playOnce).catch(() => {});
+    else playOnce();
+  }
+  navigator.serviceWorker?.addEventListener("message", event => {
+    const data = event.data;
+    if (!board || data?.type !== "cf-board-push") return;
+    if (data.kind === "test") {
+      if (!pendingTest || data.testId !== pendingTest) return;
+      clearTimeout(testTimer);
+      pendingTest = null;
+      strike();
+      pushStatus.textContent = data.shown ? "Test received on this device." :
+        "Test received, but the browser couldn’t show a banner. Check notification permissions.";
+    } else {
+      chimeForNotice(data.notice);
+      sync();
+    }
+  });
   let inboxSequence = 0;
   function setUnread(count) {
     $("unread").hidden = !count;
@@ -197,6 +299,8 @@
     } catch (err) { inboxError.textContent = err.message; }
   };
   async function preparePush() {
+    clearTimeout(testTimer);
+    pendingTest = null;
     pushTest.hidden = true;
     pushButton.disabled = true;
     pushButton.textContent = "Checking…";
@@ -232,9 +336,17 @@
         pushTest.disabled = pushButton.disabled = true;
         pushStatus.textContent = "Sending test…";
         try {
-          await api({ action: "test_push", endpoint: existing.endpoint });
-          pushStatus.textContent = "Test sent. If no alert appears, check your browser and system notification settings.";
+          clearTimeout(testTimer);
+          const testId = pendingTest = crypto.randomUUID();
+          await api({ action: "test_push", endpoint: existing.endpoint, testId });
+          if (pendingTest === testId) {
+            pushStatus.textContent = "Waiting for this browser to receive the test…";
+            testTimer = setTimeout(() => {
+              if (pendingTest === testId) pushStatus.textContent = "No receipt yet. Check notification permissions or try Preview to test sound separately.";
+            }, 12000);
+          }
         } catch (err) {
+          pendingTest = null;
           if (err.status === 410) await preparePush();
           pushStatus.textContent = err.message;
         } finally {
@@ -483,7 +595,7 @@
     $("label-name").value = option?.name || "";
     $("label-color").value = option?.color || "#8fc2ff";
     $("label-cancel").hidden = !option;
-    $("label-submit").textContent = option ? "Save changes" : "Add label";
+    $("label-submit").textContent = option ? "Save changes" : $("label-kind").value === "role" ? "Add role" : "Add label";
     $("label-form").querySelector(".feedback").textContent = "";
   }
   function renderLabels() {
@@ -491,6 +603,7 @@
     $("label-help").textContent = {
       team: "Group people in Team, then assign cards to a whole category.",
       tag: "Give members tags in Team to narrow assignments by device, equipment or skills.",
+      role: "Roles grant access to this board. Only wiki owners and admins can manage the team.",
       category: "These labels appear on cards and in the category filter.",
       priority: "Choose how to describe and color the urgency of a card."
     }[kind];
@@ -501,10 +614,10 @@
       dot.style.backgroundColor = option.color;
       const remove = button("Delete", "delete-column", () => {
         if (confirm("Delete “" + option.name + "”?")) {
-          mutate({ action: "delete_option", ...option }, () => resetLabel());
+          mutate({ action: "delete_option", ...option }, () => resetLabel(), $("label-form").querySelector(".feedback"));
         }
       });
-      remove.disabled = list.length === 1 && ["category", "priority"].includes(kind);
+      remove.disabled = list.length === 1 && ["category", "priority", "role"].includes(kind);
       row.append(dot, node("strong", option.name), button("Edit", "", () => {
         resetLabel(option);
         $("label-name").focus();
@@ -513,15 +626,20 @@
     }));
   }
   $("label-kind").onchange = () => { resetLabel(); renderLabels(); };
-  $("labels").onclick = () => {
+  function openLabels() {
     $("label-kind").onchange();
     $("label-dialog").showModal();
+  }
+  $("labels").onclick = openLabels;
+  $("manage-roles").onclick = () => {
+    $("label-kind").value = "role";
+    openLabels();
   };
   $("label-cancel").onclick = () => resetLabel();
   $("label-form").onsubmit = event => {
     event.preventDefault();
     mutate({ action: editingLabel ? "edit_option" : "add_option", id: editingLabel?.id, version: editingLabel?.version,
-      kind: $("label-kind").value, name: $("label-name").value, color: $("label-color").value }, () => resetLabel());
+      kind: $("label-kind").value, name: $("label-name").value, color: $("label-color").value }, () => resetLabel(), $("label-form").querySelector(".feedback"));
   };
   function editMembership(m) {
     editingMember = m;
@@ -793,7 +911,15 @@
     mutate(data, () => showColumnForm());
   };
   function renderMembers() {
-    $("grant").hidden = $("access-note").hidden = !board.manager;
+    $("manage-roles").hidden = $("grant").hidden = $("access-note").hidden = !board.manager;
+    const roleSelect = $("grant").elements.role;
+    const selected = roleSelect.selectedOptions[0]?.dataset.id;
+    roleSelect.replaceChildren(...options("role").map(o => {
+      const option = new Option(o.name, o.name);
+      option.dataset.id = o.id;
+      return option;
+    }));
+    if (selected) roleSelect.value = options("role").find(o => String(o.id) === selected)?.name || "";
     $("members").replaceChildren(...board.members.map(m => {
       const row = node("div", null, "member");
       const username = node("span", name(m), "identity");
@@ -805,7 +931,13 @@
         }
         username.append(labels);
       }
-      row.append(avatar(m), username, node("span", m.role.replace("_"," "), "role"));
+      const custom = options("role").find(o => o.name === m.role);
+      const role = node("span", custom ? custom.name : m.role.replace("_"," "), "role");
+      if (custom) {
+        role.style.color = custom.color;
+        role.style.textTransform = "none";
+      }
+      row.append(avatar(m), username, role);
       if (board.manager) row.append(button("Edit labels", "", () => editMembership(m)));
       if (m.grant) row.append(button("Remove", "", () => {
         if (confirm("Remove the board role for " + name(m) + "?")) mutate({ action: "revoke", id: m.id });

@@ -61,7 +61,7 @@ test("the service worker shows only a card reference and opens the corresponding
     addEventListener(type, fn) { handlers[type] = fn; },
     location: {origin:"https://carbonfrontier.net"},
     registration: {async showNotification(title, options) { message = options; }},
-    clients: {async openWindow(url) { opened = url; }}
+    clients: {async matchAll() { return []; }, async openWindow(url) { opened = url; }}
   };
   runInNewContext(readFileSync(new URL("../board-sw.js", import.meta.url),"utf8"), {self,URL});
   const waitUntil = promise => { task = promise; };
@@ -102,7 +102,7 @@ test("a test push displays its own fixed message and opens the inbox without a c
     addEventListener(type, fn) { handlers[type] = fn; },
     location: {origin:"https://carbonfrontier.net"},
     registration: {async showNotification(title, options) { message = options; }},
-    clients: {async openWindow(url) { opened = url; }}
+    clients: {async matchAll() { return []; }, async openWindow(url) { opened = url; }}
   };
   runInNewContext(readFileSync(new URL("../board-sw.js", import.meta.url),"utf8"), {self,URL});
   const waitUntil = promise => { task = promise; };
@@ -112,4 +112,27 @@ test("a test push displays its own fixed message and opens the inbox without a c
   handlers.notificationclick({ notification:{...message,close(){}}, waitUntil });
   await task;
   assert.equal(opened,"https://carbonfrontier.net/board?inbox=1");
+});
+
+test("test and assignment pushes request sound and signal only open board tabs", async () => {
+  const handlers = {}, messages = [];
+  const tab = path => ({ url: "https://carbonfrontier.net" + path, postMessage: data => messages.push(data) });
+  const self = {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    registration: {async showNotification(title, options) { assert.equal(options.silent, false); }},
+    clients: {async matchAll(options) {
+      assert.equal(options.includeUncontrolled, true);
+      return [tab("/board?card=8"), tab("/wiki"), tab("/board/"), tab("/board-extra")];
+    }}
+  };
+  runInNewContext(readFileSync(new URL("../board-sw.js", import.meta.url),"utf8"), {self,URL});
+  const send = msg => new Promise((resolve,reject) => handlers.push({
+    data:{json:()=>msg}, waitUntil: task => task.then(resolve,reject)
+  }));
+  await send({kind:"test",testId:"current"});
+  await send({kind:"assignment",card:8,notice:77});
+  assert.equal(messages.length,4);
+  assert.equal(messages[0].testId,"current");
+  assert.equal(messages[2].notice,77);
+  assert.ok(messages.every(m=>m.type==="cf-board-push" && m.shown));
 });

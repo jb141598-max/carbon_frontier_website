@@ -12,7 +12,7 @@ function stub(role, staff = false, wikiRole = "wiki_editor") {
     async query(sql) {
       if (sql.includes("FROM wiki_settings")) return { rows: [{ visibility: "public", editing_mode: "open" }] };
       if (sql.includes("FROM wiki_members")) return { rows: staff ? [{ email: account.email, role: wikiRole }] : [] };
-      if (sql.includes("AS unread FROM cf_notifications")) return { rows: [{ unread: 0 }] };
+      if (sql.includes("AS unread,max(id) AS latest FROM cf_notifications")) return { rows: [{ unread: 0 }] };
       if (sql.includes("FROM cf_profiles")) return { rows: [member] };
       if (sql.includes("FROM cf_board_options")) return { rows: [
         { id: 1, kind: "team", name: "PC" }, { id: 2, kind: "team", name: "Mobile" },
@@ -233,7 +233,7 @@ test("only managers can edit options or label team members", async () => {
   const admin = stub(null, true, "admin");
   const run = body => boardRequest(admin, account, false, body);
   const add = { action: "add_option", kind: "tag", color: "#88aced", name: "Mouse" };
-  for (const invalid of [{ name: " " }, { color: "blue" }, { kind: "role" }]) {
+  for (const invalid of [{ name: " " }, { color: "blue" }, { kind: "invalid" }, { kind: "role", name: "Admin" }]) {
     assert.equal((await run({ ...add, ...invalid })).status, 400);
   }
   const member = { action: "label_member", id: profile.id, version: 1, labels: [1, 2, 3] };
@@ -261,4 +261,40 @@ test("cards accept custom labels and group targets, and reject ambiguous or inva
   };
   for (const ids of [[1,3], [1], [3]]) assert.equal((await run({ ...card, targets: ids })).status, 200);
   assert.deepEqual(targets, [[17,[1,3]], [17,[1]], [17,[3]]]);
+});
+
+test("board managers can create and grant custom roles without granting administration", async () => {
+  const add = { action: "add_option", kind: "role", name: "Sound designer", color: "#8fc2ff" };
+  const grant = { action: "grant", role: add.name, username: "NewMember" };
+  const participant = stub(add.name);
+  assert.equal((await (await boardRequest(participant, account, false, null)).json()).manager, false);
+  for (const action of [add, grant]) {
+    assert.equal((await boardRequest(participant, account, false, action)).status, 403);
+  }
+  const client = stub(null, true, "admin");
+  const query = client.query;
+  let created, assigned;
+  client.query = async (sql, args) => {
+    if (sql.startsWith("INSERT INTO cf_board_options")) {
+      created = args;
+      return { rows: [{id: 6}] };
+    }
+    if (sql.startsWith("SELECT name FROM cf_board_options")) {
+      assert.match(sql, /kind='role'/);
+      return { rows: args[0] === add.name ? [{ name: add.name }] : [] };
+    }
+    if (sql.startsWith("SELECT email FROM cf_profiles")) return { rows: [{email:"new@example.test"}] };
+    if (sql.startsWith("UPDATE cf_profiles SET board_role")) {
+      assigned = args;
+      return {rows:[]};
+    }
+    return query(sql, args);
+  };
+  const run = body => boardRequest(client, account, false, body);
+  for (const name of ["Owner","Wiki Editor","ADMIN"]) assert.equal((await run({...add, name})).status,400);
+  assert.equal((await run(add)).status,200);
+  assert.deepEqual(created,[add.kind,add.name,add.color]);
+  assert.equal((await run({...grant,role:"Unknown"})).status,400);
+  assert.equal((await run(grant)).status,200);
+  assert.deepEqual(assigned,[add.name,"new@example.test"]);
 });

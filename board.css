@@ -173,3 +173,13 @@ legend {font-size:14px;color:#dedde6;font-weight:700;padding:0 5px}
 .inbox-item.unread {background:#302128;margin-bottom:4px}
 .inbox-item.unread::before {content:"";width:7px;height:7px;background:#ff6572;border-radius:50%;position:absolute;left:8px;top:18px}
 .inbox-item:hover {background:#34343d}
+.team-tools {justify-content:space-between}
+#manage-roles,#chime-preview {font-size:13px;flex:none;padding:7px 10px}
+#people .member .role {max-width:34%;flex-shrink:1}
+@media(max-width:480px){.team-tools{flex-wrap:wrap;gap:0;margin-bottom:14px}}
+.chime-controls {display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 16px;margin:14px 0;padding:14px 0;border-block:1px solid var(--line)}
+.chime-controls label {display:flex;justify-content:space-between;font-weight:700}
+#chime-level {font-variant-numeric:tabular-nums;color:var(--muted)}
+#chime-volume {grid-column:1;padding:0;accent-color:#f35260;cursor:pointer;margin:0}
+#chime-preview {grid-area:1/2/3/3}
+#chime-hint {grid-column:1/-1}

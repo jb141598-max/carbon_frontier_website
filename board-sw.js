@@ -1,22 +1,32 @@
 // Push only. Never cache authenticated board pages or API responses.
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
 self.addEventListener("push", event => {
-  const data = event.data?.json() || {};
-  if (data.kind === "test") {
-    event.waitUntil(self.registration.showNotification("Carbon Frontier", {
-      body: "Test successful! Board notifications are working on this device.",
-      icon: "/favicon.png", data: {}
-    }));
-    return;
-  }
-  const labels = { assignment: "You were assigned card", change: "Your assignment changed on card", reply: "New reply on card" };
-  const card = Number.isSafeInteger(data.card) && data.card > 0 ? data.card : null;
-  const body = card ? labels[data.kind] + " #" + card : data.total + " new board notifications";
-  event.waitUntil(self.registration.showNotification("Carbon Frontier", {
-    body, icon: "/favicon.png", tag: card ? "cf-" + data.notice : "cf-inbox",
-    data: { card, notice: data.notice }
-  }));
+  event.waitUntil(notify(event.data?.json() || {}));
 });
+
+async function notify(data) {
+  const test = data.kind === "test";
+  const labels = { assignment: "You were assigned card", change: "Your assignment changed on card", reply: "New reply on card" };
+  const card = !test && Number.isSafeInteger(data.card) && data.card > 0 ? data.card : null;
+  const body = test ? "Test successful! Board notifications are working on this device." :
+    card ? labels[data.kind] + " #" + card : data.total + " new board notifications";
+  let shown = false;
+  try {
+    await self.registration.showNotification("Carbon Frontier", {
+      body, icon: "/favicon.png", silent: false,
+      tag: test ? undefined : card ? "cf-" + data.notice : "cf-inbox",
+      data: card ? { card, notice: data.notice } : {}
+    });
+    shown = true;
+  } finally {
+    // A worker cannot play audio. Notify open board tabs, including the first visit.
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      if (!/^\/board(?:\.html|\/)?$/.test(new URL(client.url).pathname)) continue;
+      client.postMessage({ type: "cf-board-push", kind: data.kind, notice: data.notice, testId: data.testId, shown });
+    }
+  }
+}
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();

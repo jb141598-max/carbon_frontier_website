@@ -117,7 +117,8 @@ export async function notificationRequest(client, profile, body) {
       )).rows.length;
       if (active) return json({ error: "Wait 10 seconds between tests." }, 429);
     } else {
-      const status = await sendPush(client, device, { kind: "test" });
+      const testId = typeof body.testId === "string" && /^[0-9a-f-]{36}$/i.test(body.testId) ? body.testId : undefined;
+      const status = await sendPush(client, device, { kind: "test", testId });
       if (status === "accepted") return json({ ok: true });
       if (status !== "expired") return json({ error: "Couldn’t send the test. Try again in a moment." }, 502);
     }
@@ -152,7 +153,7 @@ export async function deliverPush(pool, ids) {
   await Promise.all(rows.map(device => {
     const { total, notice, card, kind } = device;
     // Keep private titles and replies off lock screens.
-    return sendPush(pool, device, total > 1 ? { total } : { notice, card, kind });
+    return sendPush(pool, device, total > 1 ? { total, notice } : { notice, card, kind });
   }));
 }
 

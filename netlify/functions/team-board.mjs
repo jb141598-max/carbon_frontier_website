@@ -7,7 +7,6 @@ import { notificationActions, notificationRequest, cardSnapshot, cardEvents, rec
 export const config = { path: "/api/team-board" };
 let db;
 const error = (message, status = 400) => json({ error: message }, status);
-const roles = ["developer", "tester", "contributor"];
 
 async function saveProfile(client, email, body) {
   const username = usernameOf(body.username);
@@ -57,12 +56,18 @@ async function manage(client, state, body) {
     if (!result.rows.length) return error("That membership no longer exists.", 404);
   } else {
     const username = usernameOf(String(body.username || "").replace(/^@/, ""));
-    if (!username || !roles.includes(body.role)) return error("Choose a username and a team role.");
+    if (!username || typeof body.role !== "string" || !body.role.trim() || body.role.length > 40) {
+      return error("Choose a username and a team role.");
+    }
+    const role = (await client.query(
+      "SELECT name FROM cf_board_options WHERE kind='role' AND lower(name)=lower($1)", [body.role.trim()]
+    )).rows[0];
+    if (!role) return error("Choose a current board role.");
     const result = await client.query("SELECT email FROM cf_profiles WHERE lower(username)=lower($1)", [username]);
     const email = result.rows[0]?.email;
     if (!email) return error("No account found. Ask them to set their username in Menu.", 404);
     if (findRole(state, email)) return error("That person already has access through their wiki role.");
-    await client.query("UPDATE cf_profiles SET board_role=$1 WHERE email=$2", [body.role, email]);
+    await client.query("UPDATE cf_profiles SET board_role=$1 WHERE email=$2", [role.name, email]);
   }
   return json({ ok: true });
 }
@@ -125,7 +130,7 @@ async function transaction(client, work) {
 }
 
 async function manageOption(client, { action, kind, id, version, name, color }) {
-  if (!["team", "tag", "category", "priority"].includes(kind)) return error("Choose a label type.");
+  if (!["team", "tag", "category", "priority", "role"].includes(kind)) return error("Choose a label type.");
   if (action !== "add_option" && (!validId(id) || !validId(version))) return error("Choose a current label.");
   const stale = () => error("This label changed. Reopen Labels and try again.", 409);
   if (action === "delete_option") {
@@ -134,6 +139,7 @@ async function manageOption(client, { action, kind, id, version, name, color }) 
         "SELECT id,version FROM cf_board_options WHERE kind=$1 ORDER BY id FOR UPDATE", [kind]
       );
       if (!rows.some(o => o.id === id && o.version === version)) return stale();
+      if (rows.length === 1 && kind === "role") return error("Keep at least one board role.");
       if (rows.length === 1 && ["category","priority"].includes(kind)) {
         return error("Keep at least one card category and one priority.");
       }
@@ -144,6 +150,9 @@ async function manageOption(client, { action, kind, id, version, name, color }) 
   }
   name = typeof name === "string" && name.trim().replace(/\s+/g, " ");
   if (!name || name.length > 40 || name.includes("\0")) return error("Use a label name between 1 and 40 characters.");
+  if (kind === "role" && /^(owner|admin|administrator|wikieditor)$/i.test(name.replace(/[\s_-]/g, ""))) {
+    return error("That name is reserved for wiki staff.");
+  }
   if (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color)) return error("Choose a valid color.");
   const result = action === "add_option"
     ? await client.query("INSERT INTO cf_board_options(kind,name,color) VALUES ($1,$2,$3) RETURNING id", [kind,name,color])
@@ -362,10 +371,10 @@ export async function boardRequest(client, account, profileOnly, body, pending =
      GROUP BY c.id ORDER BY c.sort_order NULLS LAST,c.id`
   );
   const columns = rows.map(({ cards, ...column }) => column);
-  const { unread } = (await client.query(
-    "SELECT count(*)::int AS unread FROM cf_notifications WHERE recipient=$1 AND NOT is_read", [profile.id]
+  const { unread, latest } = (await client.query(
+    "SELECT count(*)::int AS unread,max(id) AS latest FROM cf_notifications WHERE recipient=$1 AND NOT is_read", [profile.id]
   )).rows[0];
-  return json({ me: profile.id, unread, manager, members, options, columns, cards: rows.flatMap(row => row.cards) });
+  return json({ me: profile.id, unread, latest, manager, members, options, columns, cards: rows.flatMap(row => row.cards) });
 }
 
 export default async function handler(request) {
@@ -394,6 +403,10 @@ export default async function handler(request) {
   } catch (err) {
     if (["cf_board_columns_name_key","cf_column_name"].includes(err.constraint)) {
       return error("That column name is already in use.", 409);
+    }
+    if (err.constraint === "cf_member_role") {
+      return error(body?.action === "delete_option" ? "Reassign members using this role before deleting it."
+        : "That role changed. Refresh the board and try again.", 409);
     }
     if (err.constraint === "cf_card_column") return error("That column changed. Refresh the board and try again.", 409);
     if (["cf_option_name","cf_board_options_kind_name_key"].includes(err.constraint)) {
