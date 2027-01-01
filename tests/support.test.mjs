@@ -176,3 +176,23 @@ test("support tests use only the current link and never create a call or inbox i
   rows[0].status = "expired";
   assert.equal((await run()).test,"disabled");
 });
+
+test("checking a linked shift is read-only and a concurrent first sync preserves the dashboard change",async()=>{
+  const body={action:"shift",moderator:"123",untilTime:90,write:false};
+  for(const duty of [undefined,0,345,null]) {
+    const calls=[];
+    const db={async query(sql,params) {
+      calls.push(sql.split(" ")[0]);
+      assert.equal(params[0],body.moderator);
+      if(sql.startsWith("UPDATE")) {
+        assert.equal(params[2],false);
+        assert.match(sql,/duty_until IS NULL/);
+        return {rows:[]};
+      }
+      return {rows:duty===undefined ? [] : [{duty_until:calls.length===1?duty:456}]};
+    }};
+    const result=await (await receiveSupport(db,body)).json();
+    assert.equal(result.untilTime,duty===null?456:duty??90);
+    assert.deepEqual(calls,duty===null?["SELECT","UPDATE","SELECT"]:["SELECT"]);
+  }
+});

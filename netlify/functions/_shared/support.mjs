@@ -133,10 +133,17 @@ export async function receiveSupport(pool, body, push, send = sendPush) {
   }
   if (body?.action === "shift" && validId(body.moderator) && typeof body.write === "boolean" &&
       Number.isSafeInteger(body.untilTime) && body.untilTime>=0 && body.untilTime<=now()+shift+30) {
-    const { rows } = await pool.query(
-      `UPDATE cf_support_links SET duty_until=$2 WHERE moderator=$1 AND ($3 OR duty_until IS NULL)
-       RETURNING duty_until`, [body.moderator,body.untilTime,body.write]);
-    const link = rows[0] || (await pool.query("SELECT duty_until FROM cf_support_links WHERE moderator=$1", [body.moderator])).rows[0];
+    // An ordinary sync should not attempt a write on an initialized link.
+    const read = async () => (await pool.query(
+      "SELECT duty_until FROM cf_support_links WHERE moderator=$1", [body.moderator])).rows[0];
+    let link = body.write ? null : await read();
+    if (body.write || link?.duty_until === null) {
+      const {rows} = await pool.query(
+        `UPDATE cf_support_links SET duty_until=$2 WHERE moderator=$1 AND ($3 OR duty_until IS NULL)
+         RETURNING duty_until`, [body.moderator,body.untilTime,body.write]);
+      // A simultaneous dashboard edit can win the initial sync.
+      link = rows[0] || await read();
+    }
     return json({ ok:true, untilTime:link ? Number(link.duty_until) : body.untilTime });
   }
   if (body?.action === "shifts") {

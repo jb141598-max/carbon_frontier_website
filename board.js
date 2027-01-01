@@ -554,7 +554,9 @@
     $("support-linked").hidden = $("support-link").hidden = true;
     $("call-list").replaceChildren();
   });
-  const pollCalls = () => { if (support.open && !document.hidden) supportRequest("support_menu",true); };
+  let lastActivity = Date.now();
+  const idle = () => Date.now() - lastActivity >= 5 * 60 * 1000;
+  const pollCalls = () => { if (support.open && !document.hidden && (onDuty || !idle())) supportRequest("support_menu",true); };
   setInterval(pollCalls,10000);
   document.addEventListener("visibilitychange",pollCalls);
   prefs.onsubmit = async event => {
@@ -1322,7 +1324,14 @@
   window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
   window.addEventListener("cf-profile-updated", refresh);
   const sync = () => { if (!document.hidden && !busy && !dragging && draggedColumn === null) refresh(); };
-  document.addEventListener("visibilitychange", sync);
-  setInterval(sync, 30000);
+  function wakeBoard(event) {
+    if (document.hidden) return;
+    const resume = idle() || event.type === "visibilitychange";
+    lastActivity = Date.now();
+    if (resume) setTimeout(() => { sync(); pollCalls(); }, 1000);
+  }
+  for (const event of ["visibilitychange","pointerdown","keydown","wheel","touchstart"])
+    document.addEventListener(event, wakeBoard, {passive:true});
+  setInterval(() => { if (!idle()) sync(); }, 30000);
   refresh();
 })();

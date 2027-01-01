@@ -170,6 +170,7 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
     $("rollback-info").textContent=s.previous?"Restore "+s.previous.version+" · "+Object.keys(s.previous.files).map(k=>destination[k]).join(", "):"Available once a replaced file has a previous approved version.";
     $("rollback").hidden=!s.previous||!!p||!configured;
     $("servers").replaceChildren();
+    entry("servers","Live reports","Allow up to 30 seconds for active servers to check in after opening this page.");
     for(const r of servers) entry("servers",(r.place==="81191898958807"?"Main Menu":"BuildWorld")+" · v"+r.version+" · "+r.status,
       r.servers+" server(s) · "+r.players+" player(s)");
     if(!servers.length) entry("servers","No reports","Older builds without the release listener aren’t visible here.");
@@ -275,5 +276,24 @@ import {pacific,nz,names,zoneName,wallTime,instants,displayTime} from "./release
     "End emergency maintenance? World joins resume unless another hold applies.",
     {emergencyRevision:incidentRevision,active:false});
   for(const b of document.querySelectorAll("[data-op]")) b.onclick=()=>change(b.dataset.op,b.textContent+" now?");
-  refresh();setInterval(tick,1000);setInterval(()=>{if(!document.hidden && !main.hidden) refresh(true)},15000);
+  // Only the display polls here. The server-side clock runs independently.
+  let lastActivity=Date.now();
+  const idle=()=>Date.now()-lastActivity>=5*60*1000;
+  function wakeDashboard(event) {
+    if(document.hidden) return;
+    const resume=idle() || event.type==="visibilitychange";
+    lastActivity=Date.now();
+    if(resume) setTimeout(()=>{if(!document.hidden && !main.hidden) refresh(true)},1000);
+  }
+  for(const event of ["visibilitychange","pointerdown","keydown","wheel","touchstart"])
+    document.addEventListener(event,wakeDashboard,{passive:true});
+  refresh();
+  setInterval(tick,1000);
+  setInterval(()=>{
+    if(document.hidden || main.hidden) return;
+    const p=data?.state.plan;
+    const watching=p && (["importing","publishing"].includes(p.phase) ||
+      (p.phase==="scheduled" && p.at-Date.now()/1000-offset<=300));
+    if(!idle() || watching) refresh(true);
+  },15000);
 })();

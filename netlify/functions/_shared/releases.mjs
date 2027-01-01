@@ -2,6 +2,8 @@ import { createHmac, randomUUID } from "node:crypto";
 import { json, getEnvironmentValue } from "./wiki-security.mjs";
 
 import {ImportError,latestPublished,partSize,maxSize} from "./release-sources.mjs";
+import {wakeClock} from "./release-wakeup.mjs";
+import {heartbeat,watchRelease} from "./release-status.mjs";
 
 export const places = {world:"73409814018903",menu:"81191898958807"};
 export {partSize};
@@ -75,22 +77,43 @@ export function publicState({revision,state},now=seconds()) {
     phase:p?.phase || "idle", restart:p?.restart===true, now,
     message:p?.notice || "update", release:p?.id || "", drainBefore:state.drainBefore || 0};
 }
-export async function releaseReport(db,b) {
+export async function releaseReport(db,b,openStore) {
   // Staging menus can also enter production worlds. Gate only that destination.
-  if(b.place==="116720661110641") return json(publicState(await current(db)));
-  if (!Object.values(places).includes(b.place) || !version(b.version) ||
+  const staging=b.place==="116720661110641";
+  if (!staging && (!Object.values(places).includes(b.place) || !version(b.version) ||
       typeof b.session!=="string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(b.session) ||
       !Number.isInteger(b.players) || b.players<0 || b.players>2000 ||
-      !["ready","saving","blocked","moving","loading","paused"].includes(b.status))
+      !["ready","saving","blocked","moving","loading","paused"].includes(b.status)))
     return invalid("Invalid release heartbeat.");
-  await db.query(`WITH expired AS (DELETE FROM cf_release_servers WHERE seen<now()-interval '10 minutes' AND session<>$1)
+  const now=seconds();
+  const read=async()=>{
+    const row=await current(db);
+    return {status:publicState(row,now),phase:row.state.plan?.phase};
+  };
+  const report=async()=>{
+    if(staging) return;
+    await db.query(`WITH expired AS (DELETE FROM cf_release_servers WHERE seen<now()-interval '10 minutes' AND session<>$1)
     INSERT INTO cf_release_servers(session,place,version,status,players) VALUES($1,$2,$3,$4,$5)
     ON CONFLICT(session) DO UPDATE SET seen=now(),players=$5,status=$4`,
-    [b.session,b.place,b.version,b.status,b.players]);
-  return json(publicState(await current(db)));
+      [b.session,b.place,b.version,b.status,b.players]);
+  };
+  return json(await heartbeat(read,report,now,openStore));
 }
 
-export async function ownerRelease(db,viewer,profile,b) {
+// The dashboard is the sole entry point for owner actions, including
+// cancel, postpone and emergency notices. Never leave a stale open gate.
+export async function dashboardRelease(db,viewer,profile,b,watch=watchRelease) {
+  if(viewer.canManageAdmins!==true) return json({error:"Owner access required."},403);
+  try {
+    await watch(seconds());
+  } catch {
+    if(b.op!=="read")
+      return json({error:"Could not refresh the Roblox release status. No change was saved. Please retry."},503);
+  }
+  return ownerRelease(db,viewer,profile,b);
+}
+
+export async function ownerRelease(db,viewer,profile,b,wake=wakeClock) {
   if (viewer.canManageAdmins!==true) return json({error:"Owner access required."},403);
   const {revision,state}=await current(db);
   const p=state.plan, now=seconds(), op=b.op;
@@ -164,6 +187,12 @@ export async function ownerRelease(db,viewer,profile,b) {
     state.live=null;
     state.gate="pause";
   } else return invalid("Unknown release operation.");
+  // Cancellation and postponement can leave an early SQL check, which is safe.
+  // Never accept an earlier deadline while the clock might sleep through it.
+  if(["schedule","rollback","now"].includes(op)) {
+    try { await wake(); }
+    catch { return json({error:"Could not wake the release clock. No change was saved. Please retry."},503); }
+  }
   const next=await save(db,revision,state,action,profile.id);
   // The minute clock retries missed dispatches. A canceled revision cannot arm a release.
   if(next && state.plan?.phase==="importing") await dispatch(next).catch(()=>{});
