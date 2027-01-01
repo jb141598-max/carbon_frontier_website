@@ -81,6 +81,7 @@
         if (!board.manager) {
           $("label-dialog").close();
           $("membership").close();
+          $("role-picker").close();
         } else if ((optionsChanged || previous?.owner !== next.owner) && $("label-dialog").open) renderLabels();
         if ($("membership").open && !member(editingMember.id)) $("membership").close();
         if ($("editor").open && (optionsChanged || membersChanged)) syncCardChoices(previous);
@@ -783,15 +784,16 @@
     el.style.setProperty("--tag", color || "#bbb");
     return el;
   }
-  function choices(container, kind, selected) {
-    const list = options(kind).map(option => {
+  function choices(container, kind, selected, available = options(kind)) {
+    const list = available.map(option => {
       const label = node("label");
       label.style.setProperty("--tag", option.color);
       const box = node("input");
       box.type = "checkbox";
       box.value = option.id;
       box.checked = selected.includes(option.id);
-      label.append(box, option.name);
+      const access = staffAccess[option.staff_role];
+      label.append(box, access && access !== option.name ? option.name + " · " + access : option.name);
       return label;
     });
     if (!list.length && container !== "requirements") list.push(node("small", "Add options in Labels on the board."));
@@ -1249,16 +1251,6 @@
   function renderMembers() {
     $("codex").hidden = !board.owner;
     $("manage-roles").hidden = $("grant").hidden = $("access-note").hidden = !board.manager;
-    const roleSelect = $("grant").elements.role;
-    const selected = roleSelect.selectedOptions[0]?.dataset.id;
-    const roles = options("role").filter(o => o.staff_role !== "owner" && canManageRole(o.staff_role));
-    roleSelect.replaceChildren(...roles.map(o => {
-      const access = staffAccess[o.staff_role];
-      const option = new Option(access && access !== o.name ? o.name + " · " + access : o.name, o.name);
-      option.dataset.id = o.id;
-      return option;
-    }));
-    if (selected) roleSelect.value = roles.find(o => String(o.id) === selected)?.name || "";
     $("members").replaceChildren(...board.members.map(m => {
       const row = node("div", null, "member");
       const username = node("span", name(m), "identity");
@@ -1270,22 +1262,26 @@
         }
         username.append(labels);
       }
-      const custom = options("role").find(o => m.staffRole ? o.staff_role === m.staffRole : o.name === m.role);
-      const role = node("span", custom ? custom.name : m.role.replace("_"," "), "role");
-      if (custom) {
-        role.style.color = custom.color;
-        role.style.textTransform = "none";
+      const roles = node("span", null, "tags");
+      for (const role of m.roleIds.map(labelById).filter(Boolean)) {
+        const tag = badge(role.name, role.color, "role");
+        if (role.staff_role) tag.title = staffAccess[role.staff_role] + " permissions";
+        roles.append(tag);
       }
-      if (m.staffRole) role.title = staffAccess[m.staffRole] + " permissions";
-      row.append(avatar(m), username, role);
-      if (board.manager) row.append(button("Edit labels", "", () => editMembership(m)));
-      if (board.manager && m.staffRole !== "owner" && canManageRole(m.staffRole)) {
-        row.append(button("Remove", "", () => {
+      username.append(roles);
+      row.append(avatar(m), username);
+      if (board.manager) {
+        const actions = node("div", null, "member-actions");
+        const allowed = m.staffRole !== "owner" && canManageRole(m.staffRole);
+        if (allowed) actions.append(button("Edit roles", "", () => openRoles(m)));
+        actions.append(button("Edit labels", "", () => editMembership(m)));
+        if (allowed) actions.append(button("Remove", "", () => {
           const access = m.staffRole ? "wiki staff and board access" : "board access";
-          if (confirm("Remove " + access + " for " + name(m) + "?")) {
-            mutate({ action: "revoke", id: m.id, previousStaff: m.staffRole });
+          if (confirm("Remove all roles and " + access + " for " + name(m) + "?")) {
+            mutate({ action: "revoke", id: m.id, previousRoleIds: m.roleIds });
           }
         }));
+        row.append(actions);
       }
       return row;
     }));
@@ -1295,23 +1291,57 @@
     renderMembers();
     $("people").showModal();
   };
-  $("grant").onsubmit = event => {
-    event.preventDefault();
-    const { username, role } = Object.fromEntries(new FormData($("grant")));
-    const target = board.members.find(m => m.username.toLowerCase() === username.trim().replace(/^@/, "").toLowerCase());
-    const option = options("role").find(o => o.name === role);
-    if (!option) return;
+  const rolePicker = $("role-picker");
+  const roleError = rolePicker.querySelector(".feedback");
+  let roleDraft;
+  function openRoles(target, username) {
+    const message = $("people").querySelector(".feedback");
+    message.textContent = "";
     if (target?.staffRole === "owner" || !canManageRole(target?.staffRole)) {
-      $("people").querySelector(".feedback").textContent = "You can’t change this person’s role.";
+      message.textContent = "You can’t change this person’s roles.";
       return;
     }
-    if (option.staff_role || target?.staffRole) {
-      const change = option.staff_role ? "Grant " + staffAccess[option.staff_role] + " permissions to "
-        : "Remove wiki staff permissions from ";
-      if (!confirm(change + username + "?")) return;
+    // Keep the selection and its original membership together across background refreshes.
+    const previous = target?.roleIds || [];
+    const available = options("role").filter(o => o.staff_role !== "owner" && canManageRole(o.staff_role));
+    const who = target ? name(target) : "@" + username;
+    roleDraft = { target, username, previous, available, who };
+    $("role-title").textContent = "Roles for " + who;
+    choices("team-roles", "role", previous, available.filter(o => !o.staff_role));
+    const staff = available.filter(o => o.staff_role);
+    $("staff-roles").closest("fieldset").hidden = !staff.length;
+    choices("staff-roles", "role", previous, staff);
+    roleError.textContent = "";
+    rolePicker.showModal();
+  }
+  $("grant").onsubmit = event => {
+    event.preventDefault();
+    const username = $("grant").elements.username.value.trim().replace(/^@/, "");
+    if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) {
+      $("people").querySelector(".feedback").textContent = "Enter a valid username.";
+      return;
     }
-    mutate({ action: "grant", username, role, roleId: option.id, previousStaff: target?.staffRole },
-      () => $("grant").reset());
+    openRoles(board.members.find(m => m.username.toLowerCase() === username.toLowerCase()), username);
+  };
+  $("role-cancel").onclick = () => rolePicker.close();
+  $("role-form").onsubmit = event => {
+    event.preventDefault();
+    const { target, username, previous, available, who } = roleDraft;
+    const roleIds = [...checked("team-roles"), ...checked("staff-roles")];
+    if (!roleIds.length) {
+      roleError.textContent = "Choose at least one role." + (target ? " Use Remove on the team list to revoke access." : "");
+      return;
+    }
+    const staff = available.filter(o => o.staff_role && roleIds.includes(o.id));
+    const next = staff.find(o => o.staff_role === "admin")?.staff_role || staff[0]?.staff_role || null;
+    if (next !== (target?.staffRole || null)) {
+      const change = next ? "Set wiki permissions to " + staffAccess[next] + " for " : "Remove wiki staff permissions from ";
+      if (!confirm(change + who + "?")) return;
+    }
+    mutate({ action: "set_roles", id: target?.id, username, roleIds, previousRoleIds: previous }, () => {
+      rolePicker.close();
+      $("grant").reset();
+    }, roleError);
   };
   document.querySelectorAll(".close").forEach(b => b.onclick = () => b.closest("dialog").close());
   $("create").onclick = () => edit(null);

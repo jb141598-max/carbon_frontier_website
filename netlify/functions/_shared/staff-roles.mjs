@@ -29,6 +29,12 @@ export async function changeStaffRole(client, state, actorEmail, targetEmail, ne
       [targetEmail, nextRole, actorEmail]
     );
   }
+  // The wiki panel can also demote or remove an admin. Retire the optional
+  // secondary Editor title when it no longer accompanies Admin.
+  if (previousRole === "admin" && nextRole !== "admin") {
+    await client.query(`DELETE FROM cf_member_labels l USING cf_profiles p, cf_board_options o
+      WHERE p.email=$1 AND l.member_id=p.id AND o.id=l.option_id AND o.staff_role='wiki_editor'`, [targetEmail]);
+  }
   await insertAuditEntry(client, {
     action: !nextRole ? "member_removed" : previousRole ? "member_role_changed" : "member_added",
     actorEmail, targetEmail, details: { previousRole, nextRole },

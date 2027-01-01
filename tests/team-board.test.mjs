@@ -281,11 +281,11 @@ test("board managers can create and grant custom roles without granting administ
       created = args;
       return { rows: [{id: 6}] };
     }
-    if (sql.startsWith("SELECT name,id,staff_role FROM cf_board_options")) {
+    if (sql.startsWith("SELECT * FROM cf_board_options WHERE kind=")) {
       assert.match(sql, /kind='role'/);
-      return { rows: args[0] === add.name ? [{ name: add.name }] : [] };
+      return { rows: [{ name: add.name, id: 6, kind: "role" }] };
     }
-    if (sql.startsWith("SELECT email,board_role FROM cf_profiles")) return { rows: [{email:"new@example.test"}] };
+    if (sql.startsWith("SELECT p.email,p.id,p.board_role")) return { rows: [{email:"new@example.test"}] };
     if (sql.startsWith("UPDATE cf_profiles SET board_role")) {
       assigned = args;
       return {rows:[]};
@@ -301,16 +301,23 @@ test("board managers can create and grant custom roles without granting administ
   assert.deepEqual(assigned,[add.name,"new@example.test"]);
 });
 
-function staffClient(actorRole) {
+function staffClient(actorRole, target = {}) {
   const client = stub(null, true, actorRole);
   const query = client.query;
   const roles = ["owner", "admin", "wiki_editor"].map((staff_role, index) =>
     ({ id: index + 1, version: 1, name: "Renamed " + index, staff_role, kind: "role" }));
+  roles.push(...["Developer", "Tester"].map((name, i) => ({id: i + 4, name, kind: "role", staff_role: null})));
   const writes = [];
   client.query = async (sql, args) => {
-    if (sql.startsWith("SELECT name,id,staff_role")) return { rows: roles.filter(o => o.name === args[0]) };
+    if (sql.startsWith("SELECT p.email,p.id,p.board_role")) {
+      return { rows: [{ email: "other@example.test", id: "other", ...target }] };
+    }
+    if (sql.includes("FROM wiki_members") && target.staff) {
+      const result = await query(sql, args);
+      result.rows.push({email: "other@example.test", role: target.staff});
+      return result;
+    }
     if (sql.includes("FROM cf_board_options")) return { rows: roles };
-    if (sql.startsWith("SELECT email,board_role")) return { rows: [{ email: "other@example.test" }] };
     if (/^\s*(INSERT|UPDATE|DELETE)/.test(sql)) {
       writes.push({ sql, args });
       return { rows: [{ id: 1 }] };
@@ -344,4 +351,42 @@ test("staff grants use stored permissions, enforce hierarchy and record a wiki a
     ["other@example.test", "wiki_editor", account.email]);
   assert.ok(writes.some(w => w.sql.includes("INSERT INTO wiki_audit_log")));
   assert.deepEqual(writes.find(w => w.sql.includes("SET board_role")).args, [null, "other@example.test"]);
+});
+
+test("team roles coexist with staff permissions and share one board membership", async () => {
+  const { run, writes } = staffClient("owner");
+  const grant = { action: "set_roles", username: "@Other", roleIds: [5, 3, 4, 2], previousRoleIds: [] };
+  assert.equal((await run(grant)).status, 200);
+  assert.deepEqual(writes.find(w => w.sql.includes("INSERT INTO wiki_members")).args,
+    ["other@example.test", "admin", PRIMARY_EMAIL]);
+  assert.deepEqual(writes.find(w => w.sql.includes("SET board_role")).args, ["Developer", "other@example.test"]);
+  assert.deepEqual(writes.find(w => w.sql.includes("INSERT INTO cf_member_labels")).args, ["other", [3,5]]);
+});
+
+test("multi-role edits protect owner, admin, labels and concurrent changes", async () => {
+  const { run, writes } = staffClient("admin");
+  const grant = { action: "set_roles", username: "Other", previousRoleIds: [] };
+  for (const roleIds of [[1,4], [2,5]]) assert.equal((await run({ ...grant, roleIds })).status, 403);
+  for (const roleIds of [[], [4,4], ["3"], [4,999], null]) assert.equal((await run({ ...grant, roleIds })).status, 400);
+  assert.equal(writes.length, 0);
+  const edit = { action: "set_roles", id: "other", roleIds: [4], previousRoleIds: [4,5] };
+  const participant = stub("Developer");
+  assert.equal((await boardRequest(participant, account, false, edit)).status, 403);
+  const admin = staffClient("admin", { staff: "admin" });
+  assert.equal((await admin.run({...edit, previousRoleIds: [2]})).status, 403);
+  const owner = staffClient("owner", { board_role: "Developer", extra_roles: [5] });
+  assert.equal((await owner.run({ ...edit, previousRoleIds: [4] })).status, 409);
+  assert.equal((await owner.run({ action: "grant", username: "Other", role: "Tester" })).status, 409);
+  assert.equal((await owner.run({ action: "revoke", id: "other", previousRoleIds: [5] })).status, 409);
+  assert.equal(owner.writes.length, 0);
+  assert.equal((await owner.run(edit)).status, 200);
+  assert.deepEqual(owner.writes.find(w => w.sql.includes("DELETE FROM cf_member_labels")).args, ["other", [5]]);
+});
+
+test("unchecking Admin retains explicitly assigned Editor and regular roles", async () => {
+  const { run, writes } = staffClient("owner", { board_role: "Tester", staff: "admin", extra_roles: [3] });
+  assert.equal((await run({ action: "set_roles", id: "other", previousRoleIds: [5,3,2], roleIds: [3,5] })).status, 200);
+  assert.deepEqual(writes.find(w => w.sql.includes("INSERT INTO wiki_members")).args,
+    ["other@example.test", "wiki_editor", PRIMARY_EMAIL]);
+  assert.deepEqual(writes.find(w => w.sql.includes("SET board_role")).args, ["Tester", "other@example.test"]);
 });

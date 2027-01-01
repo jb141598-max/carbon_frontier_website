@@ -11,10 +11,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Play:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cf-site-topbar.css?v=2-staff-tools">
   <link rel="stylesheet" href="/cf-account.css">
-  <link rel="stylesheet" href="/board.css?v=13">
+  <link rel="stylesheet" href="/board.css?v=14">
   <script defer src="/cf-site-topbar.js?v=2-staff-tools"></script>
   <script defer src="/cf-account.js"></script>
-  <script defer src="/board.js?v=19"></script>
+  <script defer src="/board.js?v=20"></script>
 </head>
 <body>
   <header class="cf-unified-topbar" role="banner">
@@ -271,12 +271,22 @@
     </div>
     <form id="grant">
       <label>Username<input name="username" placeholder="@username" required maxlength="25"></label>
-      <label>Role<select name="role" required></select></label>
-      <button class="primary">Add or update</button>
+      <button class="primary">Choose roles</button>
     </form>
     <p class="feedback" role="alert"></p>
     <div id="members"></div>
-    <small id="access-note">Staff roles include wiki access. Switching to a regular team role removes staff permissions. Only owners can assign Admin.</small>
+    <small id="access-note">Use Edit roles to change individual roles. Remove revokes all team and wiki staff access.</small>
+  </dialog>
+  <dialog id="role-picker" aria-labelledby="role-title">
+    <div class="bar"><h2 id="role-title">Edit roles</h2><button class="close" type="button" aria-label="Close">×</button></div>
+    <form id="role-form">
+      <fieldset><legend>Team roles</legend><div id="team-roles" class="choices"></div></fieldset>
+      <fieldset><legend>Wiki staff</legend><div id="staff-roles" class="choices"></div>
+        <small>Staff roles include board access. Admin includes Wiki Editor permissions. Only the owner can assign Admin.</small>
+      </fieldset>
+      <p class="feedback" role="alert"></p>
+      <div class="bar"><button id="role-cancel" type="button">Cancel</button><button class="primary">Save roles</button></div>
+    </form>
   </dialog>
   <dialog id="codex-dialog" aria-labelledby="codex-title">
     <div class="bar"><h2 id="codex-title">Codex board access</h2><button class="close" type="button" aria-label="Close">×</button></div>

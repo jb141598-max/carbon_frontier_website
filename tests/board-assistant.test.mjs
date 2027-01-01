@@ -34,7 +34,7 @@ test("device credentials grant only board reads, comments, creates and edits", a
   for (const body of [null, {action:"create"}, {action:"update"}, {action:"list_replies"}, {action:"reply",kind:"comment"}]) {
     assert.equal(await authorizeAssistant(client,key,false,body),null);
   }
-  for (const action of ["reply","delete","remove_reply","edit_column","label_member","grant","revoke","inbox","connect_assistant","disconnect_assistant","add_option"]) {
+  for (const action of ["reply","delete","remove_reply","edit_column","label_member","grant","set_roles","revoke","inbox","connect_assistant","disconnect_assistant","add_option"]) {
     assert.equal((await authorizeAssistant(client,key,false,{action,kind:"fixed"})).status,403);
   }
   assert.equal((await authorizeAssistant(client,key,true,null)).status,403);
